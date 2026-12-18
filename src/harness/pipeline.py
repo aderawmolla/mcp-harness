@@ -1,0 +1,242 @@
+"""Background order runner. submit_order does not wait for this."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from pathlib import Path
+
+from harness.config import Settings
+from harness.deploy import Deployer
+from harness.discovery import Interviewer
+from harness.extract import extract_records
+from harness.front_door import FrontDoor
+from harness.gate import Gate
+from harness.git_home import GitHome
+from harness.guiderails import Guiderails
+from harness.ledger import Ledger
+from harness.mold import build_mold, map_tools, write_mold
+from harness.redact import redact
+from harness.stages import Stages
+from harness.store import Store
+from harness.world import WorldClient
+
+log = logging.getLogger(__name__)
+
+
+class Pipeline:
+    def __init__(self, settings: Settings, store: Store, ledger: Ledger, door: FrontDoor, deployer: Deployer) -> None:
+        self.settings = settings
+        self.store = store
+        self.ledger = ledger
+        self.door = door
+        self.deployer = deployer
+        self.git = GitHome(settings)
+        self.stages = Stages(settings, self.git, ledger)
+        self.interviewer = Interviewer(settings, store)
+        self.gate = Gate(settings)
+        self.rails = Guiderails(settings)
+        self.product_root: Path | None = None
+
+    def start(self, order_id: str) -> None:
+        if not self.settings.auto_run:
+            return
+        threading.Thread(target=self._guarded, args=(order_id,), daemon=True).start()
+
+    def _guarded(self, order_id: str) -> None:
+        try:
+            self.run(order_id)
+        except Exception as exc:
+            log.exception("order %s failed", order_id)
+            self.store.update_order(order_id, state="failed", error=redact(str(exc)))
+
+    def run(self, order_id: str) -> None:
+        self.rails.check()
+        order = self.store.get_order(order_id)
+        if order is None:
+            raise KeyError(order_id)
+        try:
+            if order["kind"] == "change":
+                self._change(order)
+            else:
+                self._new(order)
+        except Exception as exc:
+            self.store.update_order(order_id, state="failed", error=redact(str(exc)), note=redact(str(exc)))
+            raise
+
+    def _new(self, order: dict) -> None:
+        product_id = order["product_id"]
+        self.store.update_order(order["order_id"], state="discovering", stage="view")
+        client = self._client(order)
+        view = client.call("view", {})
+        people = list((view or {}).get("people") or [])
+        records = self.interviewer.interview(
+            order_id=order["order_id"],
+            product_id=product_id,
+            people=people,
+            world=client,
+        )
+        tools = client.list_tools()
+        names = [tool.get("name", "") for tool in tools]
+        mold = build_mold(
+            product_id=product_id,
+            version="1.0.0",
+            purpose=order.get("request_text") or (view or {}).get("brief") or "",
+            extraction=extract_records(records),
+            tools=map_tools(names),
+            tool_names=names,
+        )
+        self._release(order, mold, client, change=False)
+
+    def _change(self, order: dict) -> None:
+        product_id = order["product_id"]
+        self.store.update_order(order["order_id"], state="discovering", stage="change")
+        client = self._client(order)
+        view = client.call("view", {})
+        people = list((view or {}).get("people") or [])
+        records = self.interviewer.interview_change(
+            order_id=order["order_id"],
+            product_id=product_id,
+            people=people,
+            world=client,
+        )
+        previous = self._previous_mold(product_id)
+        tools = client.list_tools()
+        names = [tool.get("name", "") for tool in tools]
+        mold = build_mold(
+            product_id=product_id,
+            version=self._next_version(product_id),
+            purpose=order.get("request_text") or "",
+            extraction=extract_records(records),
+            tools=map_tools(names) or (previous or {}).get("tools") and map_tools(names),
+            tool_names=names,
+            previous=previous,
+            change_effective=order.get("virtual_now") or "",
+        )
+        # map_tools already applied. If names were empty, keep previous tool roles.
+        if not any(item.get("name") for item in mold["tools"]) and previous:
+            mold["tools"] = previous.get("tools") or []
+            mold["tool_names"] = previous.get("tool_names") or []
+        self._release(order, mold, client, change=True)
+
+    def _release(self, order: dict, mold: dict, client: WorldClient, change: bool) -> None:
+        product_id = order["product_id"]
+        run_id = order["run_id"]
+        self.store.update_order(order["order_id"], state="building", stage="implement")
+        repo = self.git.ensure_repo(product_id, self.product_root)
+        self.stages.analyse(repo, mold, run_id)
+        self.stages.plan(repo, mold, run_id)
+        self.stages.implement(repo, mold, run_id)
+        sha = self.git.rev(repo)
+        mold_path = repo / "mold.json"
+        write_mold(mold_path, mold)
+        self.store.update_order(order["order_id"], state="testing", stage="evaluate")
+        state_path = self._state_path(product_id, mold["version"])
+        port = self.deployer.start(
+            product_id=product_id,
+            version=mold["version"] + "-practice",
+            workdir=repo,
+            world_url=order["world"]["mcp_url"],
+            token=order["world"]["factory_token"],
+            webhook_secret=order["world"].get("webhook_secret") or "",
+            state_path=state_path,
+        )
+        try:
+            result = self.gate.run(
+                mold_path,
+                f"http://127.0.0.1:{port}",
+                order["world"]["mcp_url"],
+                order["world"]["factory_token"],
+                order["world"].get("webhook_secret") or "",
+            )
+        finally:
+            self.deployer.stop(product_id, mold["version"] + "-practice")
+        self.stages.evaluate(repo, mold, run_id, result)
+        if not result["passed"]:
+            self.store.update_order(
+                order["order_id"],
+                state="failed",
+                note="gate failed: " + ",".join(result["failing_rule_ids"]),
+            )
+            return
+        self.store.update_order(order["order_id"], state="deploying", stage="route")
+        live_state = self._state_path(product_id, mold["version"] + "-live")
+        self.deployer.start(
+            product_id=product_id,
+            version=mold["version"],
+            workdir=repo,
+            world_url=order["world"]["mcp_url"],
+            token=order["world"].get("app_token") or order["world"]["factory_token"],
+            webhook_secret=order["world"].get("webhook_secret") or "",
+            state_path=live_state,
+        )
+        self.store.upsert_version(
+            {
+                "product_id": product_id,
+                "version": mold["version"],
+                "port": self.store.get_version(product_id, mold["version"])["port"],
+                "pid": self.store.get_version(product_id, mold["version"])["pid"],
+                "workdir": str(repo),
+                "commit_sha": sha,
+                "status": "healthy",
+            }
+        )
+        reason = f"change {order['order_id']} passed the gate" if change else f"initial release {order['order_id']} passed the gate"
+        self.deployer.flip(product_id, mold["version"], reason)
+        base = self.settings.public_base_url or f"http://127.0.0.1:{self.settings.port}"
+        webhook_url = f"{base}/webhooks/{product_id}/{mold['version']}"
+        info = self.store.get_version(product_id, mold["version"]) or {}
+        release = {
+            "version": mold["version"],
+            "product_id": product_id,
+            "commit_sha": sha,
+            "repo_url": self.settings.git_remote or str(repo),
+            "webhook_url": webhook_url,
+            "endpoints": {"health": f"http://127.0.0.1:{info.get('port')}/health"},
+            "notes": "test mode",
+        }
+        if change:
+            client.call(
+                "report_change_live",
+                {"order_id": order["order_id"], "version": mold["version"], "commit_sha": sha},
+            )
+        else:
+            client.call("mark_build_complete", {"order_id": order["order_id"], "release": release})
+        self.store.update_order(order["order_id"], state="live", stage="live", release=mold["version"], note="")
+
+    def _client(self, order: dict) -> WorldClient:
+        world = order["world"]
+        return WorldClient(world["mcp_url"], world["factory_token"])
+
+    def _previous_mold(self, product_id: str) -> dict | None:
+        repo = self.git.ensure_repo(product_id, self.product_root)
+        path = repo / "mold.json"
+        if not path.exists():
+            return None
+        import json
+
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _next_version(self, product_id: str) -> str:
+        current = self.store.get_route(product_id) or "1.0.0"
+        parts = [int(item) for item in current.split(".")]
+        while len(parts) < 3:
+            parts.append(0)
+        parts[1] += 1
+        parts[2] = 0
+        return ".".join(str(item) for item in parts)
+
+    def _state_path(self, product_id: str, version: str) -> Path:
+        root = self.product_root or self.settings.workdir
+        path = Path(root) / "state" / f"{product_id}-{version}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+
+def install(settings: Settings, store: Store, ledger: Ledger, door: FrontDoor) -> tuple[Pipeline, Deployer]:
+    deployer = Deployer(store, ledger)
+    pipeline = Pipeline(settings, store, ledger, door, deployer)
+    door.runner = pipeline
+    door.forwarder = deployer.forward
+    door.webhook_forwarder = deployer.forward_webhook
+    return pipeline, deployer

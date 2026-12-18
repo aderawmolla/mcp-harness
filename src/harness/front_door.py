@@ -68,6 +68,15 @@ TOOL_SCHEMAS = [
 ]
 
 
+class NotReady(Exception):
+    """The handler did not act. The webhook-id must not be consumed."""
+
+    def __init__(self, status: int, text: str) -> None:
+        super().__init__(text)
+        self.status = status
+        self.text = text
+
+
 class RecordingRunner:
     """Default runner used in tests. Records the order and returns at once."""
 
@@ -220,17 +229,20 @@ class FrontDoor:
     ) -> None:
         runs = getattr(self, "_runs", {})
         run_id = runs.get(parsed.product_id) or (order or {}).get("run_id") or "unknown"
-        self.ledger.append(
-            "deliveries",
-            {
-                "request_id": parsed.request_id,
-                "product_id": parsed.product_id,
-                "run_id": run_id,
-                "served_by_version": result.get("served_by_version"),
-                "status": result.get("status"),
-                "seconds": seconds,
-            },
-        )
+        row = {
+            "request_id": parsed.request_id,
+            "product_id": parsed.product_id,
+            "run_id": run_id,
+            "served_by_version": result.get("served_by_version"),
+            "status": result.get("status"),
+            "seconds": seconds,
+        }
+        self.ledger.append("deliveries", row)
+        folder = self.settings.deliveries_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{run_id}.jsonl"
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, sort_keys=True) + "\n")
 
 
 def create_app(door: FrontDoor) -> FastAPI:
@@ -304,6 +316,8 @@ def _once(door: FrontDoor, webhook_id: str, act: Callable[[], tuple[int, str]]) 
         status, text = act()
         door.store.save_webhook_response(webhook_id, text, status)
         return status, text
+    except NotReady as exc:
+        return exc.status, exc.text
     finally:
         waiter.set()
         with door._once_lock:

@@ -24,6 +24,7 @@ def _door(tmp_path: Path) -> FrontDoor:
             "signing_secret": SECRET,
             "database_path": tmp_path / "h.db",
             "ledger_dir": tmp_path / "ledger",
+            "deliveries_dir": tmp_path / "deliveries",
             "auto_run": False,
         }
     )

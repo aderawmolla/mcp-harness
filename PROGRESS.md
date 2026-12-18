@@ -45,13 +45,16 @@
 ## M6 — checks-private
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: c33f0def48dcd1066fff55874072cbd3b152c55e
 - Tests: `pytest tests/test_m6_mutations.py` — 1 passed. Five planted bugs caught; rule ids are in `checks-private/MUTATIONS.md`
 - Next: deploy and traffic
 
 ## M7 — deploy and traffic
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: full suite 30 passed, including practice delivery through the live version in `tests/test_m11_rehearsal.py`
+- Next: blue-green
 
 ## M8 — blue-green
 
