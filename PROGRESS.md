@@ -17,13 +17,16 @@
 ## M2 — world client
 
 - Status: done
-- Commit: filled in after this commit
+- Commit: 5ff4a7c546dd8e98f171dbb12fce7b4344f0ac99
 - Tests: `pytest tests/test_m2_world.py` — 5 passed
 - Next: discovery
 
 ## M3 — discovery
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: `pytest tests/test_m3_discovery.py` — 1 passed. Full suite before the M3–M11 commits: 30 passed
+- Next: mold
 
 ## M4 — mold
 
