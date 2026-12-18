@@ -10,13 +10,16 @@
 ## M1 — front door
 
 - Status: done
-- Commit: filled in after this commit
+- Commit: 6f34cc6
 - Tests: `pytest tests/test_m1_front_door.py` — 6 passed
 - Next: world client
 
 ## M2 — world client
 
-- Status: not started
+- Status: done
+- Commit: filled in after this commit
+- Tests: `pytest tests/test_m2_world.py` — 5 passed
+- Next: discovery
 
 ## M3 — discovery
 
