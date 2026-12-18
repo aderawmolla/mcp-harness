@@ -22,8 +22,16 @@ variable before `mark_build_complete` advertises a webhook URL.
 
 ## Docker
 
-Checked during M9. If the build or the container start fails, the exact
-error is appended here.
+The `docker` CLI is installed. The daemon is not running. `docker context`
+points at `unix:///home/andrew/.docker/desktop/docker.sock`, and that socket
+does not exist. `systemctl is-active docker` reported `inactive`.
+`docker build --platform linux/amd64 -t verified-delivery-harness .` failed
+with: `Cannot connect to the Docker daemon`.
+
+The human must start Docker, then run that build and
+`docker run --rm -p 8080:8080 -e PORT=8080 -e HARNESS_SIGNING_SECRET=... verified-delivery-harness`.
+`GET /health` should return 200. As user `harness`, opening
+`/app/checks-private/examiner.py` should fail. The Dockerfile is in the repo.
 
 ## Friday window
 

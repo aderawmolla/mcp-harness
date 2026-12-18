@@ -59,13 +59,16 @@
 ## M8 — blue-green
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: 8cf555bfde7d9046a73fb787bde8435f49c57e4a
 - Tests: `pytest tests/test_m8_bluegreen.py` — 1 passed. Six in-flight deliveries finished on 1.0.0; three later deliveries were served by 1.1.0
 - Next: packaging
 
 ## M9 — packaging
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: image not started. `docker build` failed because the daemon socket is missing. See `BLOCKERS.md`
+- Next: records
 
 ## M10 — records
 

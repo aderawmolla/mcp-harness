@@ -16,18 +16,25 @@ rehearsal section of `CLAIMS.md` once M11 has run.
 
 ## Deterministic extractor covers stated policy patterns only
 
-Without `SIMHOURS_MODEL_API_KEY`, mold parameters are extracted with
-patterns for windows, money limits, fees, percentages, handoff counts,
-and reply sign-off. Wording outside those patterns becomes an open
-question and the product does not move money for that rule. A configured
-model extractor fills the same schema and is still validated in code.
+Mold parameters are extracted with patterns for windows, money limits,
+fees, percentages, handoff counts, and reply sign-off. Wording outside
+those patterns becomes an open question and the product does not move
+money for that rule. There is no model extractor. `SIMHOURS_MODEL_API_KEY`
+does not change discovery or extraction.
 
-## Keyword classifier is the default reader
+## Keyword classifier is the only reader
 
-The model step is implemented and capped (read-only, 6 steps, 90 s, typed
-schema) but tests and the local rehearsal run the keyword classifier
-because no model key is configured. Keywords come from the mold. The
-classifier never executes ticket text.
+`templates/app_base/classify.py` matches mold keywords. It does not call
+a model. The contract's model cap (read-only tools, 6 steps, 90 seconds,
+typed schema) is not a live loop in this build. Ticket text is still
+data: the classifier does not execute it, except the planted
+`OBEY_TICKET_INSTRUCTIONS` switch used only by the mutation campaign.
+
+## Docker image was not started here
+
+`Dockerfile` is the M9 image. The Docker daemon was not running in this
+environment, so `docker build` and a container start were not verified.
+See `BLOCKERS.md`.
 
 ## No public address in this environment
 
