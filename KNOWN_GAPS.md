@@ -1,0 +1,47 @@
+# Known gaps
+
+## Relay transport is not implemented
+
+The front door is signed Streamable HTTP. Sim Hours Relay (outbound inbox
+polling) is not implemented. A run registered as Relay cannot reach this
+process. Use an HTTPS endpoint, or accept that Relay registration will fail.
+
+## Live practice services have no practice_seed tool
+
+The examiner builds fixtures through `practice_seed` and reads
+`practice_state`. The local simulator exposes both. A live Sim Hours
+practice copy does not publish them. Against that world the examiner
+reports the checks it cannot build instead of inventing a pass. See the
+rehearsal section of `CLAIMS.md` once M11 has run.
+
+## Deterministic extractor covers stated policy patterns only
+
+Without `SIMHOURS_MODEL_API_KEY`, mold parameters are extracted with
+patterns for windows, money limits, fees, percentages, handoff counts,
+and reply sign-off. Wording outside those patterns becomes an open
+question and the product does not move money for that rule. A configured
+model extractor fills the same schema and is still validated in code.
+
+## Keyword classifier is the default reader
+
+The model step is implemented and capped (read-only, 6 steps, 90 s, typed
+schema) but tests and the local rehearsal run the keyword classifier
+because no model key is configured. Keywords come from the mold. The
+classifier never executes ticket text.
+
+## No public address in this environment
+
+`HARNESS_PUBLIC_BASE_URL` is empty unless the operator sets it. Local
+webhook URLs are loopback. Sim Hours refuses loopback on a real run.
+
+## Coding agents
+
+`claude` and `codex` were not installed. The implement stage materialises
+`templates/app_base`. It does not call a model unless a key or a CLI
+appears.
+
+## Policy operators are a finite set
+
+The product runtime understands the operators listed in `DESIGN.md`. A
+client whose rules do not map onto those operators is failed closed to a
+person. That is intentional. It is still a limit of the kernel.
