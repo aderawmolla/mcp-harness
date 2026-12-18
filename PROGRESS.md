@@ -73,10 +73,13 @@
 ## M10 — records
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: e7d7bde36f6cd43dcd85ab7c22c406f9e3453647
 - Tests: `pytest tests/test_m10_records.py` — 2 passed. `python scripts/audit.py` — audit ok. `RESULTS.md` and `RELEASES.md` say not measured because `ledger/` and `deliveries/` have no rows
 - Next: rehearsal
 
 ## M11 — rehearsal
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: `pytest tests/test_m11_rehearsal.py` — 1 passed against `tests/sim/world_server.py`. Sim Hours was not reachable. Full suite: 30 passed
+- Next: human steps in `BLOCKERS.md`
