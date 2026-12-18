@@ -31,13 +31,16 @@
 ## M4 — mold
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: 0a199fd174cb5d5321e02b2717aa517a18d71b71
 - Tests: `pytest tests/test_m4_policy.py` — 6 passed
 - Next: git and stages
 
 ## M5 — git and stages
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: `pytest tests/test_m5_stages.py` — 1 passed
+- Next: checks-private
 
 ## M6 — checks-private
 
