@@ -10,7 +10,7 @@
 ## M1 — front door
 
 - Status: done
-- Commit: 6f34cc6
+- Commit: 6f34cc68c1a76ab2c545a5dfba89dd7aa1f08c52
 - Tests: `pytest tests/test_m1_front_door.py` — 6 passed
 - Next: world client
 
@@ -80,6 +80,6 @@
 ## M11 — rehearsal
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: 759f98a599a79919c0d7c244f7996b59e34d90dc
 - Tests: `pytest tests/test_m11_rehearsal.py` — 1 passed against `tests/sim/world_server.py`. Sim Hours was not reachable. Full suite: 30 passed
 - Next: human steps in `BLOCKERS.md`
