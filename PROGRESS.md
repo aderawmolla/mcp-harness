@@ -52,13 +52,16 @@
 ## M7 — deploy and traffic
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: 755d7802042154bcee79f49c4768472c61c1d5c6
 - Tests: full suite 30 passed, including practice delivery through the live version in `tests/test_m11_rehearsal.py`
 - Next: blue-green
 
 ## M8 — blue-green
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: `pytest tests/test_m8_bluegreen.py` — 1 passed. Six in-flight deliveries finished on 1.0.0; three later deliveries were served by 1.1.0
+- Next: packaging
 
 ## M9 — packaging
 
