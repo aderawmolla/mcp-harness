@@ -44,8 +44,8 @@ webhook URLs are loopback. Sim Hours refuses loopback on a real run.
 ## Coding agents
 
 `claude` and `codex` were not installed. The implement stage materialises
-`templates/app_base`. It does not call a model unless a key or a CLI
-appears.
+`templates/app_base`. A key or a CLI on `PATH` does not change that.
+No stage calls a model API.
 
 ## Policy operators are a finite set
 

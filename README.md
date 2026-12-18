@@ -46,10 +46,10 @@ require a Standard Webhooks signature.
 
 | Name | When it is used |
 | --- | --- |
-| template | Implement, and analyse/plan when no model key is set. Copies `templates/app_base` and writes `mold.json`. |
-| claude | Implement, if the `claude` CLI is on `PATH`. |
-| codex | Implement, if `claude` is absent and the `codex` CLI is on `PATH`. |
-| model-api | Analyse and plan when `SIMHOURS_MODEL_API_KEY` is set. Implement still uses the template so money stays in code. |
+| template | Analyse, plan, and implement. Copies `templates/app_base` and writes `mold.json`. |
+| claude | Registered when the `claude` CLI is on `PATH`. Not invoked. |
+| codex | Registered when the `codex` CLI is on `PATH`. Not invoked. |
+| model-api | Registered as a name. Not called, even when `SIMHOURS_MODEL_API_KEY` is set. |
 | examiner | The evaluate stage. The subprocess is `checks-private/examiner.py`. Its model slot is `SIMHOURS_EXAMINER_MODEL` (default `examiner`), which is not the builder slot. |
 
 `describe` returns the names `router.registered_harnesses` and

@@ -48,40 +48,25 @@ def route_stage(stage: str, settings: Settings) -> dict[str, str]:
             why += " The configured names match; the examiner still does not read builder code."
         return {"harness": "examiner", "model": model, "why": why}
     if stage == "implement":
-        if "claude" in present:
-            return {
-                "harness": "claude",
-                "model": settings.builder_model,
-                "why": "claude is on PATH, so implement is offered to that CLI first.",
-            }
-        if "codex" in present:
-            return {
-                "harness": "codex",
-                "model": settings.builder_model,
-                "why": "codex is on PATH and claude is not.",
-            }
-        if has_key:
-            return {
-                "harness": "template",
-                "model": settings.builder_model,
-                "why": (
-                    "A model key is set, but money and status stay in the template. "
-                    "The model may only extract the mold. It does not write the payment code."
-                ),
-            }
+        extra = ""
+        if "claude" in present or "codex" in present or has_key:
+            extra = " A CLI or a model key may be present. This build does not call either."
         return {
             "harness": "template",
             "model": "none",
             "why": (
-                "claude and codex are not on PATH and SIMHOURS_MODEL_API_KEY is empty. "
                 "The product is materialised from templates/app_base and the mold."
+                + extra
             ),
         }
     if has_key:
         return {
-            "harness": "model-api",
-            "model": settings.builder_model,
-            "why": f"{stage} can call the model API because SIMHOURS_MODEL_API_KEY is set.",
+            "harness": "template",
+            "model": "none",
+            "why": (
+                f"{stage} is a deterministic summary of the mold. "
+                "SIMHOURS_MODEL_API_KEY is set, and this build does not call it."
+            ),
         }
     return {
         "harness": "template",
