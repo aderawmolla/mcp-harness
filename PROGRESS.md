@@ -24,13 +24,16 @@
 ## M3 — discovery
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: 3fcd155478327325b84de1f163f5a68df02702b3
 - Tests: `pytest tests/test_m3_discovery.py` — 1 passed. Full suite before the M3–M11 commits: 30 passed
 - Next: mold
 
 ## M4 — mold
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: `pytest tests/test_m4_policy.py` — 6 passed
+- Next: git and stages
 
 ## M5 — git and stages
 
