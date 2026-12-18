@@ -38,13 +38,16 @@
 ## M5 — git and stages
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: 6c1b9f81442bba68ae77a3504e7a8fe0e77e1208
 - Tests: `pytest tests/test_m5_stages.py` — 1 passed
 - Next: checks-private
 
 ## M6 — checks-private
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: `pytest tests/test_m6_mutations.py` — 1 passed. Five planted bugs caught; rule ids are in `checks-private/MUTATIONS.md`
+- Next: deploy and traffic
 
 ## M7 — deploy and traffic
 
