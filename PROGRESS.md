@@ -66,13 +66,16 @@
 ## M9 — packaging
 
 - Status: done
-- Commit: recorded after this commit
+- Commit: 219b6b57fff0c99843d051683210199d0e2e5c71
 - Tests: image not started. `docker build` failed because the daemon socket is missing. See `BLOCKERS.md`
 - Next: records
 
 ## M10 — records
 
-- Status: not started
+- Status: done
+- Commit: recorded after this commit
+- Tests: `pytest tests/test_m10_records.py` — 2 passed. `python scripts/audit.py` — audit ok. `RESULTS.md` and `RELEASES.md` say not measured because `ledger/` and `deliveries/` have no rows
+- Next: rehearsal
 
 ## M11 — rehearsal
 
