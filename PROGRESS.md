@@ -3,13 +3,16 @@
 ## M0 — skeleton
 
 - Status: done
-- Commit: recorded after this commit, in the M1 section once that commit exists
+- Commit: b62c8968eadd78d86ce6c3b688882f398af27385
 - Tests: `pytest tests/test_m0_foundation.py` — 6 passed. `python scripts/secret_scan.py` — ok
 - Next: front door
 
 ## M1 — front door
 
-- Status: not started
+- Status: done
+- Commit: filled in after this commit
+- Tests: `pytest tests/test_m1_front_door.py` — 6 passed
+- Next: world client
 
 ## M2 — world client
 
