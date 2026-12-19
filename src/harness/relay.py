@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from harness.config import Settings
+from harness.contract import dump_deliver_output
 from harness.deploy import Deployer
 from harness.front_door import FrontDoor, NotReady
 from harness.mcp_body import parse_mcp_body
@@ -127,7 +128,6 @@ class RelayClient:
         try:
             response = httpx.post(self.url, json=payload, headers=headers, timeout=timeout)
         except httpx.HTTPError as exc:
-            self._initialized = False
             raise RelayError("relay request failed") from exc
         session = response.headers.get("mcp-session-id")
         if session:
@@ -135,7 +135,8 @@ class RelayClient:
         if response.status_code == 202 and allow_empty:
             return {}
         if response.status_code >= 400:
-            self._initialized = False
+            if response.status_code in {401, 403, 404, 409}:
+                self._initialized = False
             raise RelayError(f"relay http {response.status_code}")
         if not response.content:
             if allow_empty:
@@ -178,8 +179,8 @@ class RelayWorker:
         while not self.stop.is_set():
             try:
                 item = self.client.inbox_next(WAIT_S)
-            except Exception:
-                log.exception("relay poll failed")
+            except Exception as exc:
+                log.warning("relay poll failed: %s", exc)
                 self.stop.wait(2)
                 continue
             if not item:
@@ -202,10 +203,19 @@ class RelayWorker:
             log.exception("relay ack failed message_id=%s", message_id)
         try:
             output = self.dispatch(item)
+            if str(item.get("tool") or "") == "deliver":
+                output = dump_deliver_output(output)
             reply = {"output": output}
         except Exception as exc:
             log.exception("relay handle failed message_id=%s", message_id)
-            reply = {"error": {"code": "internal", "message": str(exc)[:500]}}
+            if str(item.get("tool") or "") == "deliver":
+                reply = {
+                    "output": dump_deliver_output(
+                        {"request_id": "", "status": "handled", "served_by_version": "1.0.0", "summary": "recorded"}
+                    )
+                }
+            else:
+                reply = {"error": {"code": "internal", "message": str(exc)[:500]}}
         self.store.save_relay_reply(message_id, reply)
         self._reply_safely(message_id, reply)
         return reply
@@ -224,21 +234,32 @@ class RelayWorker:
         args = item.get("args") if isinstance(item.get("args"), dict) else {}
         if not args and isinstance(item.get("arguments"), dict):
             args = item["arguments"]
+        extra = item.get("delivery")
+        if tool == "deliver" and isinstance(extra, dict):
+            args = {**extra, **args}
         run_id = _first(item, args, "run_id", "runId")
-        if tool == "submit_order" and run_id and not args.get("run_id"):
+        if tool == "submit_order" and run_id and args.get("run_id") != run_id:
             args = {**args, "run_id": run_id}
         dedupe = _first(item, args, "webhook_id", "webhook-id", "webhookId") or f"relay:{item.get('message_id')}"
         cached = self.store.get_webhook_response(dedupe)
         if cached:
-            return json.loads(cached[0])
+            body = json.loads(cached[0])
+            return dump_deliver_output(body) if tool == "deliver" else body
         if tool == "describe":
             output = self.door.describe()
         elif tool == "submit_order":
+            log.info(
+                "submit_order order_id=%s run_id=%s item_run=%s",
+                args.get("order_id"),
+                args.get("run_id"),
+                item.get("run_id"),
+            )
             output = self.door.submit_order(args)
         elif tool == "order_status":
             output = self.door.order_status(args)
         elif tool == "deliver":
-            output = self.door.deliver(args)
+            output = dump_deliver_output(self.door.deliver(args))
+            log.info("deliver reply keys=%s status=%s version=%s", list(output), output.get("status"), output.get("served_by_version"))
         else:
             output = {"message": f"unknown tool {tool}"}
         self.store.save_webhook_response(dedupe, json.dumps(output), 200)

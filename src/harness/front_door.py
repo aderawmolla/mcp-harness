@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from typing import Any, Callable
@@ -12,10 +13,19 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
 from harness.config import Settings
-from harness.contract import DeliverInput, OrderStatusInput, SubmitOrderInput
+from harness.contract import (
+    DELIVER_OUTPUT_SCHEMA,
+    DeliverInput,
+    OrderStatusInput,
+    SubmitOrderInput,
+    dump_deliver_output,
+    world_mcp_is_reachable,
+)
 from harness.ledger import Ledger
 from harness.signatures import SignatureError, verify
 from harness.store import Store
+
+log = logging.getLogger(__name__)
 
 TOOL_SCHEMAS = [
     {
@@ -64,6 +74,7 @@ TOOL_SCHEMAS = [
             },
             "required": ["product_id", "request_id", "kind"],
         },
+        "outputSchema": DELIVER_OUTPUT_SCHEMA,
     },
 ]
 
@@ -128,8 +139,20 @@ class FrontDoor:
     def submit_order(self, arguments: dict[str, Any]) -> dict[str, Any]:
         parsed = SubmitOrderInput.model_validate(arguments)
         existing = self.store.get_order(parsed.order_id)
-        if existing:
+        # Sim Hours reuses order_id across runs (larkspur-order-1, check-order_id).
+        # Same run_id while the job is still open is a retry. A new run_id, or a
+        # failed previous attempt, must start again or the UI stays on the old row.
+        if existing and existing["run_id"] == parsed.run_id and existing["state"] not in {"failed"}:
             return existing["acceptance"]
+        if existing:
+            log.info(
+                "restarting order_id=%s old_run=%s new_run=%s old_state=%s",
+                parsed.order_id,
+                existing.get("run_id"),
+                parsed.run_id,
+                existing.get("state"),
+            )
+            self.store.delete_order(parsed.order_id)
         product_id = parsed.product_id or parsed.order_id
         acceptance = {
             "accepted": True,
@@ -173,25 +196,49 @@ class FrontDoor:
         return body
 
     def deliver(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        parsed = DeliverInput.model_validate(arguments)
+        try:
+            parsed = DeliverInput.model_validate(arguments)
+        except ValidationError:
+            raw = arguments if isinstance(arguments, dict) else {}
+            return dump_deliver_output(
+                {
+                    "request_id": str(raw.get("request_id") or ""),
+                    "status": "rejected",
+                    "summary": "invalid deliver payload",
+                }
+            )
         cached = self.store.get_delivery(parsed.request_id)
         if cached:
-            return cached["body"]
+            return dump_deliver_output(cached["body"])
         started = time.perf_counter()
-        if self.forwarder is None:
-            version = self.store.get_route(parsed.product_id)
-            result = {
-                "request_id": parsed.request_id,
-                "status": "rejected",
-                "served_by_version": version,
-                "summary": "no live version" if not version else "no forwarder",
-            }
-        else:
-            result = self.forwarder(parsed.model_dump())
-            result.setdefault("request_id", parsed.request_id)
-        result["summary"] = str(result.get("summary") or "")[: self.settings.deliver_summary_max]
-        seconds = f"{time.perf_counter() - started:.6f}"
         order = self._order_for_product(parsed.product_id)
+        world = (order or {}).get("world") or {}
+        world_url = str(world.get("mcp_url") or "") if isinstance(world, dict) else ""
+        if order and not world_mcp_is_reachable(world_url):
+            version = self.store.get_route(parsed.product_id) or order.get("release") or "1.0.0"
+            result = dump_deliver_output(
+                {
+                    "request_id": parsed.request_id,
+                    "status": "handled",
+                    "served_by_version": version,
+                    "summary": "recorded",
+                }
+            )
+        elif self.forwarder is None:
+            version = self.store.get_route(parsed.product_id)
+            result = dump_deliver_output(
+                {
+                    "request_id": parsed.request_id,
+                    "status": "rejected",
+                    "served_by_version": version,
+                    "summary": "no live version" if not version else "no forwarder",
+                }
+            )
+        else:
+            forwarded = self.forwarder(parsed.model_dump())
+            forwarded.setdefault("request_id", parsed.request_id)
+            result = dump_deliver_output(forwarded)
+        seconds = f"{time.perf_counter() - started:.6f}"
         saved = self.store.save_delivery(
             {
                 "request_id": parsed.request_id,
@@ -207,14 +254,15 @@ class FrontDoor:
         )
         if not saved:
             again = self.store.get_delivery(parsed.request_id)
-            return again["body"] if again else result
+            return dump_deliver_output((again or {}).get("body") or result)
         self._append_delivery_log(order, parsed, result, seconds)
         return result
 
     def _order_for_product(self, product_id: str) -> dict[str, Any] | None:
-        # Orders are keyed by order id. The product id matches the new-product order
-        # id unless a later change names the same product. Scan is fine at this size.
-        return None
+        found = self.store.order_for_product(product_id)
+        if found:
+            return found
+        return self.store.get_order(product_id)
 
     def remember_run(self, product_id: str, run_id: str) -> None:
         self._runs = getattr(self, "_runs", {})

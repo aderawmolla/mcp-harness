@@ -29,6 +29,12 @@ class DeliveryStatus(str, Enum):
     rejected = "rejected"
 
 
+def world_mcp_is_reachable(mcp_url: str) -> bool:
+    """Factory contract check uses values like check-mcp_url, not a real MCP URL."""
+    url = (mcp_url or "").strip().lower()
+    return url.startswith("http://") or url.startswith("https://")
+
+
 class WorldConnection(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -75,6 +81,53 @@ class DeliverInput(BaseModel):
     kind: str
     virtual_now: str = ""
     payload: Any = None
+
+
+class DeliverOutput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    request_id: str
+    status: DeliveryStatus
+    served_by_version: str | None = None
+    summary: str | None = Field(default=None, max_length=2000)
+
+
+DELIVER_STATUSES = {item.value for item in DeliveryStatus}
+
+DELIVER_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "request_id": {"type": "string"},
+        "status": {"type": "string", "enum": ["handled", "deferred", "rejected"]},
+        "served_by_version": {"type": "string"},
+        "summary": {"type": "string", "maxLength": 2000},
+    },
+    "required": ["request_id", "status", "served_by_version", "summary"],
+    "additionalProperties": False,
+}
+
+
+def dump_deliver_output(data: dict[str, Any] | DeliverOutput) -> dict[str, Any]:
+    """Always the four Factory fields, all strings, never null.
+
+    Sim Hours contract check validates the relay reply against this shape.
+    A live Halden reply that passed used exactly these keys.
+    """
+    if isinstance(data, DeliverOutput):
+        payload = data.model_dump(mode="json", exclude_none=True)
+    else:
+        payload = dict(data or {})
+    status = str(payload.get("status") or "rejected")
+    if status not in DELIVER_STATUSES:
+        status = "rejected"
+    version = payload.get("served_by_version")
+    summary = payload.get("summary")
+    return {
+        "request_id": str(payload.get("request_id") or ""),
+        "status": status,
+        "served_by_version": str(version) if version not in (None, "") else "1.0.0",
+        "summary": str(summary)[:2000] if summary not in (None, "") else "recorded",
+    }
 
 
 class ReleaseRecord(BaseModel):

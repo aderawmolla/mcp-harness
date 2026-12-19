@@ -145,6 +145,18 @@ class Store:
             except sqlite3.IntegrityError:
                 return False
 
+    def delete_order(self, order_id: str) -> None:
+        """Drop an order so a new run_id or a retry of a failed job can start clean."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT product_id FROM orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+            product_id = row["product_id"] if row else order_id
+            self._conn.execute("DELETE FROM deliveries WHERE product_id = ?", (product_id,))
+            self._conn.execute("DELETE FROM question_budget WHERE order_id = ?", (order_id,))
+            self._conn.execute("DELETE FROM orders WHERE order_id = ?", (order_id,))
+            self._conn.commit()
+
     def order_for_run(self, run_id: str) -> dict[str, Any] | None:
         if not run_id:
             return None
@@ -192,6 +204,17 @@ class Store:
                 "SELECT item_json FROM relay_inbox WHERE reply_json IS NULL ORDER BY created_at"
             ).fetchall()
         return [json.loads(row["item_json"]) for row in rows]
+
+    def order_for_product(self, product_id: str) -> dict[str, Any] | None:
+        if not product_id:
+            return None
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT * FROM orders WHERE product_id = ? ORDER BY updated_at DESC LIMIT 1",
+                (product_id,),
+            )
+            row = cur.fetchone()
+        return self._order_dict(row) if row else None
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         with self._lock:

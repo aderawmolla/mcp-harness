@@ -69,7 +69,7 @@ class Deployer:
             if proc.stderr:
                 err = proc.stderr.read() or b""
             self.stop(product_id, version)
-            raise RuntimeError(err.decode("utf-8", errors="replace")[:500] or "health check failed")
+            raise RuntimeError(err.decode("utf-8", errors="replace")[:4000] or "health check failed")
         self.store.upsert_version(
             {
                 "product_id": product_id,
@@ -105,7 +105,6 @@ class Deployer:
                 return {
                     "request_id": arguments.get("request_id"),
                     "status": "rejected",
-                    "served_by_version": None,
                     "summary": "no live version",
                 }
             info = self.store.get_version(product_id, version)

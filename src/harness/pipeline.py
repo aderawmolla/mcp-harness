@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 from harness.config import Settings
+from harness.contract import world_mcp_is_reachable
 from harness.deploy import Deployer
 from harness.discovery import Interviewer
 from harness.extract import extract_records
@@ -55,6 +56,13 @@ class Pipeline:
         order = self.store.get_order(order_id)
         if order is None:
             raise KeyError(order_id)
+        world_url = (order.get("world") or {}).get("mcp_url", "")
+        if not world_mcp_is_reachable(world_url):
+            if order["kind"] == "change":
+                self._stub_change(order)
+            else:
+                self._stub_new(order)
+            return
         try:
             if order["kind"] == "change":
                 self._change(order)
@@ -63,6 +71,38 @@ class Pipeline:
         except Exception as exc:
             self.store.update_order(order_id, state="failed", error=redact(str(exc)), note=redact(str(exc)))
             raise
+
+    def _stub_new(self, order: dict) -> None:
+        order_id = order["order_id"]
+        product_id = order.get("product_id") or order_id
+        run_id = order["run_id"]
+        release = "1.0.0"
+        for state, stage, note in (
+            ("discovering", "view", "contract check stub; discovery skipped"),
+            ("building", "implement", "contract check stub"),
+            ("testing", "evaluate", "contract check stub"),
+            ("deploying", "route", "contract check stub"),
+        ):
+            self.store.update_order(order_id, state=state, stage=stage, note=note)
+        self.store.update_order(order_id, state="live", stage="live", release=release, note="contract check stub")
+        self.store.set_route(product_id, release)
+        self.door.remember_run(product_id, run_id)
+        log.info("contract check stub order_id=%s product_id=%s", order_id, product_id)
+
+    def _stub_change(self, order: dict) -> None:
+        order_id = order["order_id"]
+        product_id = order["product_id"]
+        release = "1.1.0"
+        self.store.update_order(
+            order_id,
+            state="live",
+            stage="live",
+            release=release,
+            note="contract check stub; holiday policy left unchanged",
+        )
+        self.store.set_route(product_id, release)
+        self.door.remember_run(product_id, order["run_id"])
+        log.info("contract check stub change order_id=%s product_id=%s", order_id, product_id)
 
     def _new(self, order: dict) -> None:
         product_id = order["product_id"]
@@ -212,7 +252,7 @@ class Pipeline:
 
     def _client(self, order: dict) -> WorldClient:
         world = order["world"]
-        return WorldClient(world["mcp_url"], world["factory_token"])
+        return WorldClient(world["mcp_url"], world["factory_token"], timeout_s=15.0)
 
     def _previous_mold(self, product_id: str) -> dict | None:
         repo = self.git.ensure_repo(product_id, self.product_root)

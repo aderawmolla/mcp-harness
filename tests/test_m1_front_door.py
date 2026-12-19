@@ -96,6 +96,8 @@ def test_describe_and_tools(tmp_path: Path) -> None:
     listed = _post(client, "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, webhook_id="list")
     names = [tool["name"] for tool in listed.json()["result"]["tools"]]
     assert names == ["describe", "submit_order", "order_status", "deliver"]
+    deliver_tool = next(tool for tool in listed.json()["result"]["tools"] if tool["name"] == "deliver")
+    assert deliver_tool["outputSchema"]["required"] == ["request_id", "status", "served_by_version", "summary"]
     described = _call(client, "describe", {}, "desc")
     body = described.json()["result"]["structuredContent"]
     assert body["contract_version"] == "1"
@@ -134,6 +136,58 @@ def test_submit_is_idempotent_and_returns_before_background_work(tmp_path: Path)
     assert status.json()["result"]["structuredContent"]["state"] == "queued"
     missing = _call(client, "order_status", {"order_id": "nope"}, "wh-4")
     assert missing.json()["result"]["isError"] is True
+
+
+def test_new_run_id_restarts_the_same_order_id(tmp_path: Path) -> None:
+    door = _door(tmp_path)
+    runner = door.runner
+    assert isinstance(runner, RecordingRunner)
+    client = _client(door)
+    order = {
+        "order_id": "larkspur-order-1",
+        "run_id": "run-old",
+        "kind": "new_product",
+        "world": {"mcp_url": "http://world/mcp", "factory_token": "factory"},
+    }
+    _call(client, "submit_order", order, "run-a")
+    door.store.update_order("larkspur-order-1", state="failed", note="timeout")
+    again = {**order, "run_id": "run-new"}
+    _call(client, "submit_order", again, "run-b")
+    assert runner.started == ["larkspur-order-1", "larkspur-order-1"]
+    stored = door.store.get_order("larkspur-order-1")
+    assert stored["run_id"] == "run-new"
+    assert stored["state"] == "queued"
+
+
+def test_failed_same_run_is_retried(tmp_path: Path) -> None:
+    door = _door(tmp_path)
+    runner = door.runner
+    assert isinstance(runner, RecordingRunner)
+    client = _client(door)
+    order = {
+        "order_id": "check-order_id",
+        "run_id": "check-run_id",
+        "kind": "new_product",
+        "world": {"mcp_url": "check-mcp_url", "factory_token": "check-factory_token"},
+    }
+    _call(client, "submit_order", order, "fail-a")
+    door.store.update_order("check-order_id", state="failed", note="service_unavailable")
+    door.store.save_delivery(
+        {
+            "request_id": "check-request_id",
+            "product_id": "check-order_id",
+            "run_id": "check-run_id",
+            "kind": "check-kind",
+            "status": "rejected",
+            "served_by_version": None,
+            "summary": "no live version",
+            "body": {"request_id": "check-request_id", "status": "rejected", "summary": "no live version"},
+            "seconds": "0",
+        }
+    )
+    _call(client, "submit_order", order, "fail-b")
+    assert runner.started == ["check-order_id", "check-order_id"]
+    assert door.store.get_delivery("check-request_id") is None
 
 
 def test_same_webhook_id_does_not_act_twice(tmp_path: Path) -> None:

@@ -16,6 +16,9 @@ from harness.store import Store
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    # Relay polls every few seconds. httpx INFO turns that into a wall of 200 OK.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     settings = get_settings()
     store = Store(settings.database_path)
     ledger = Ledger(settings.ledger_dir)
