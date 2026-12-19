@@ -90,13 +90,39 @@ class _Session:
         response = httpx.post(
             self.url,
             json=payload,
-            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
             timeout=10,
         )
         response.raise_for_status()
         if not response.content:
             return {}
-        return response.json()
+        return _parse_body(response.content, response.headers.get("content-type", ""), payload.get("id"))
+
+
+def _parse_body(content: bytes, content_type: str, request_id: object) -> dict:
+    text = content.decode("utf-8")
+    stripped = text.lstrip()
+    if "text/event-stream" in (content_type or "").lower() or stripped.startswith("data:") or stripped.startswith("event:"):
+        messages = []
+        data_lines: list[str] = []
+        for line in text.splitlines() + [""]:
+            if line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+            elif line == "" and data_lines:
+                messages.append(json.loads("\n".join(data_lines)))
+                data_lines = []
+        for message in messages:
+            if isinstance(message, dict) and message.get("id") == request_id:
+                return message
+        if messages and isinstance(messages[-1], dict):
+            return messages[-1]
+        raise ValueError("empty event stream")
+    parsed = json.loads(text)
+    return parsed if isinstance(parsed, dict) else {"result": parsed}
 
 
 def _params_for(mold: dict, opened: str, delivery: str) -> dict:

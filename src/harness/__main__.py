@@ -10,6 +10,7 @@ from harness.config import get_settings
 from harness.front_door import FrontDoor, create_app
 from harness.ledger import Ledger
 from harness.pipeline import install
+from harness.relay import RelayWorker
 from harness.store import Store
 
 
@@ -19,7 +20,10 @@ def main() -> None:
     store = Store(settings.database_path)
     ledger = Ledger(settings.ledger_dir)
     door = FrontDoor(settings, store, ledger)
-    install(settings, store, ledger, door)
+    _pipeline, deployer = install(settings, store, ledger, door)
+    if settings.relay_url and settings.relay_key:
+        RelayWorker(settings, store, door, deployer).start()
+        logging.getLogger(__name__).info("relay poller started")
     uvicorn.run(create_app(door), host="0.0.0.0", port=settings.port, log_level="info")
 
 

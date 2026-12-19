@@ -642,3 +642,10 @@ The contract defines how the pieces communicate. Your engineering task
 is to make the service reliable: respond quickly, do long work
 asynchronously, prevent duplicates, verify signatures, and report the
 true state of every release.
+
+
+.venv/bin/activate
+set -a
+source .env
+set +a
+python -m harness

@@ -20,7 +20,10 @@ python -m harness
 ```
 
 Config is environment variables only. Names are in `.env.example`. The
-process does not read a `.env` file. `HARNESS_FRIDAY_GUARD=1` makes
+process does not read a `.env` file. Export the file with
+`set -a; source .env; set +a` before `python -m harness`.
+When `SIMHOURS_RELAY_URL` and `SIMHOURS_RELAY_KEY` are set, the process
+also polls Sim Hours Relay. `HARNESS_FRIDAY_GUARD=1` makes
 product commits under `SIMHOURS_WORKDIR` wait until
 `HARNESS_PRODUCT_COMMIT_NOT_BEFORE` (default `2026-12-18T06:00:00+00:00`).
 The harness does not back-date commits.

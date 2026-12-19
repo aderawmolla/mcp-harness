@@ -42,7 +42,7 @@ special-case that client.
 
 Copied from `KNOWN_GAPS.md`.
 
-- Relay transport is not implemented. Register an HTTPS front door.
+- Relay polling is implemented. The process must be started with the relay URL and key exported. A live practice copy without `practice_seed` still fails the gate.
 - A live practice copy that has no `practice_seed` or `practice_state` cannot be examined. The examiner fails those checks instead of passing them.
 - The extractor is a pattern matcher. There is no model interviewer and no model classifier.
 - This environment has no public URL. Loopback webhook URLs are refused by Sim Hours.

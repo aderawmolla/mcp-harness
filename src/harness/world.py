@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 import httpx
 
+from harness.mcp_body import parse_mcp_body
+
 TEMPORARY = {"timeout", "service_unavailable", "rate_limited"}
 PERMANENT = {"not_found", "exceeds_paid", "forbidden", "invalid_arguments", "invalid arguments"}
 
@@ -177,8 +179,12 @@ class WorldClient:
                 return {}
             raise TemporaryError("empty response", "service_unavailable")
         try:
-            message = response.json()
-        except json.JSONDecodeError as exc:
+            message = parse_mcp_body(
+                response.content,
+                response.headers.get("content-type", ""),
+                payload.get("id"),
+            )
+        except (json.JSONDecodeError, ValueError) as exc:
             raise PermanentError("invalid json", "invalid_arguments") from exc
         if isinstance(message, dict) and message.get("error"):
             error = message["error"]

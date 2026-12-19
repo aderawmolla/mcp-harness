@@ -73,8 +73,8 @@ class Settings(BaseModel):
             product_commit_not_before=os.environ.get(
                 "HARNESS_PRODUCT_COMMIT_NOT_BEFORE", "2026-12-18T06:00:00+00:00"
             ),
-            relay_url=os.environ.get("SIMHOURS_RELAY_URL", ""),
-            relay_key=os.environ.get("SIMHOURS_RELAY_KEY", ""),
+            relay_url=os.environ.get("SIMHOURS_RELAY_URL") or os.environ.get("SIM_HOURS_RELAY_URL", ""),
+            relay_key=os.environ.get("SIMHOURS_RELAY_KEY") or os.environ.get("SIM_HOURS_RELAY_KEY", ""),
             repo_root=root,
         )
 

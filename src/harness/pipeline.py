@@ -183,18 +183,24 @@ class Pipeline:
         )
         reason = f"change {order['order_id']} passed the gate" if change else f"initial release {order['order_id']} passed the gate"
         self.deployer.flip(product_id, mold["version"], reason)
-        base = self.settings.public_base_url or f"http://127.0.0.1:{self.settings.port}"
-        webhook_url = f"{base}/webhooks/{product_id}/{mold['version']}"
         info = self.store.get_version(product_id, mold["version"]) or {}
         release = {
             "version": mold["version"],
             "product_id": product_id,
             "commit_sha": sha,
             "repo_url": self.settings.git_remote or str(repo),
-            "webhook_url": webhook_url,
-            "endpoints": {"health": f"http://127.0.0.1:{info.get('port')}/health"},
             "notes": "test mode",
         }
+        relay_on = bool(self.settings.relay_url and self.settings.relay_key)
+        public = self.settings.public_base_url.rstrip("/")
+        if relay_on:
+            # Relay carries webhooks. A loopback webhook URL is refused.
+            if public.startswith("https://"):
+                release["endpoints"] = {"health": f"{public}/health"}
+        else:
+            base = public or f"http://127.0.0.1:{self.settings.port}"
+            release["webhook_url"] = f"{base}/webhooks/{product_id}/{mold['version']}"
+            release["endpoints"] = {"health": f"http://127.0.0.1:{info.get('port')}/health"}
         if change:
             client.call(
                 "report_change_live",

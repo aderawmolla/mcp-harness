@@ -98,8 +98,12 @@ not a branch in the harness.
 
 ## Relay
 
-The signed HTTP front door is implemented. The Relay inbox loop is not.
-Registration for this harness is the HTTPS endpoint. See `KNOWN_GAPS.md`.
+The signed HTTP front door stays in place. When both relay variables are
+set, a poller calls `endpoint_inbox_next`, stores the item, acknowledges
+it, handles `call`, `health`, `probe`, and `webhook`, then replies.
+Relay webhooks are unsigned. The harness signs them with the order's
+`webhook_secret` before forwarding to the product. `mark_build_complete`
+omits `webhook_url` while Relay is on.
 
 ## Cost figures
 

@@ -89,6 +89,13 @@ class Store:
                     webhook_id TEXT,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS relay_inbox (
+                    message_id TEXT PRIMARY KEY,
+                    item_json TEXT NOT NULL,
+                    reply_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS question_budget (
                     order_id TEXT PRIMARY KEY,
                     used INTEGER NOT NULL
@@ -137,6 +144,54 @@ class Store:
                 return True
             except sqlite3.IntegrityError:
                 return False
+
+    def order_for_run(self, run_id: str) -> dict[str, Any] | None:
+        if not run_id:
+            return None
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT * FROM orders WHERE run_id = ? ORDER BY updated_at DESC LIMIT 1",
+                (run_id,),
+            )
+            row = cur.fetchone()
+        return self._order_dict(row) if row else None
+
+    def save_relay_item(self, message_id: str, item: dict[str, Any]) -> None:
+        now = utc_now()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO relay_inbox (message_id, item_json, reply_json, created_at, updated_at)
+                VALUES (?, ?, NULL, ?, ?)
+                ON CONFLICT(message_id) DO NOTHING
+                """,
+                (message_id, json.dumps(item), now, now),
+            )
+            self._conn.commit()
+
+    def save_relay_reply(self, message_id: str, reply: dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE relay_inbox SET reply_json = ?, updated_at = ? WHERE message_id = ?",
+                (json.dumps(reply), utc_now(), message_id),
+            )
+            self._conn.commit()
+
+    def relay_reply(self, message_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT reply_json FROM relay_inbox WHERE message_id = ?", (message_id,)
+            ).fetchone()
+        if not row or not row["reply_json"]:
+            return None
+        return json.loads(row["reply_json"])
+
+    def pending_relay_items(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT item_json FROM relay_inbox WHERE reply_json IS NULL ORDER BY created_at"
+            ).fetchall()
+        return [json.loads(row["item_json"]) for row in rows]
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         with self._lock:

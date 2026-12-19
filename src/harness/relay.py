@@ -1,0 +1,317 @@
+"""Sim Hours Relay client. The harness pulls inbox items and replies.
+
+Nothing on the relay is signed. The bearer key authenticates the poller.
+An item is stored before it is acknowledged, so a crash can finish it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from typing import Any
+
+import httpx
+
+from harness.config import Settings
+from harness.deploy import Deployer
+from harness.front_door import FrontDoor, NotReady
+from harness.mcp_body import parse_mcp_body
+from harness.signatures import sign
+from harness.store import Store
+
+log = logging.getLogger(__name__)
+
+WAIT_S = 20
+REPLY_LIMIT = 64 * 1024
+
+
+class RelayError(Exception):
+    pass
+
+
+class RelayClient:
+    def __init__(self, url: str, key: str) -> None:
+        self.url = url
+        self.key = key
+        self.session_id: str | None = None
+        self._initialized = False
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url and self.key)
+
+    def __repr__(self) -> str:
+        return f"RelayClient(url_set={bool(self.url)}, key_set={bool(self.key)})"
+
+    def inbox_next(self, wait_s: int = WAIT_S) -> dict[str, Any] | None:
+        payload = self.call("endpoint_inbox_next", {"wait_s": wait_s}, timeout=wait_s + 10)
+        if payload is None:
+            return None
+        if isinstance(payload, dict) and "item" in payload:
+            item = payload["item"]
+            return item if isinstance(item, dict) else None
+        if isinstance(payload, dict) and payload.get("kind"):
+            return payload
+        return None
+
+    def ack(self, message_id: str) -> None:
+        self.call("endpoint_inbox_ack", {"message_id": message_id}, timeout=15)
+
+    def reply(self, message_id: str, output: dict[str, Any] | None = None, error: dict[str, str] | None = None) -> None:
+        arguments: dict[str, Any] = {"message_id": message_id}
+        if output is not None:
+            encoded = json.dumps(output)
+            if len(encoded.encode("utf-8")) > REPLY_LIMIT:
+                raise RelayError("relay reply is limited to 64 KiB")
+            arguments["output"] = output
+        elif error is not None:
+            arguments["error"] = error
+        else:
+            raise RelayError("reply needs an output or an error")
+        self.call("endpoint_reply", arguments, timeout=15)
+
+    def call(self, name: str, arguments: dict[str, Any], *, timeout: float) -> Any:
+        self._ensure(timeout)
+        message = self._post(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
+            timeout=timeout,
+        )
+        result = message.get("result")
+        if not isinstance(result, dict):
+            return result
+        if result.get("isError"):
+            raise RelayError(json.dumps(result.get("structuredContent") or result)[:300])
+        if result.get("structuredContent") is not None:
+            return result["structuredContent"]
+        texts = []
+        for block in result.get("content") or []:
+            if isinstance(block, dict) and block.get("text"):
+                texts.append(block["text"])
+        joined = "\n".join(texts).strip()
+        if not joined:
+            return result
+        try:
+            return json.loads(joined)
+        except json.JSONDecodeError:
+            return joined
+
+    def _ensure(self, timeout: float) -> None:
+        if self._initialized:
+            return
+        self._post(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "verified-delivery-harness", "version": "0.1.0"},
+                },
+            },
+            timeout=timeout,
+        )
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout, allow_empty=True)
+        self._initialized = True
+
+    def _post(self, payload: dict[str, Any], *, timeout: float, allow_empty: bool = False) -> dict[str, Any]:
+        headers = {
+            "Authorization": f"Bearer {self.key}",
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        try:
+            response = httpx.post(self.url, json=payload, headers=headers, timeout=timeout)
+        except httpx.HTTPError as exc:
+            self._initialized = False
+            raise RelayError("relay request failed") from exc
+        session = response.headers.get("mcp-session-id")
+        if session:
+            self.session_id = session
+        if response.status_code == 202 and allow_empty:
+            return {}
+        if response.status_code >= 400:
+            self._initialized = False
+            raise RelayError(f"relay http {response.status_code}")
+        if not response.content:
+            if allow_empty:
+                return {}
+            raise RelayError("relay returned an empty body")
+        try:
+            message = parse_mcp_body(response.content, response.headers.get("content-type", ""), payload.get("id"))
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise RelayError("relay returned an unreadable body") from exc
+        if message.get("error"):
+            raise RelayError(str(message["error"])[:300])
+        return message
+
+
+class RelayWorker:
+    def __init__(
+        self,
+        settings: Settings,
+        store: Store,
+        door: FrontDoor,
+        deployer: Deployer,
+        client: RelayClient | None = None,
+    ) -> None:
+        self.settings = settings
+        self.store = store
+        self.door = door
+        self.deployer = deployer
+        self.client = client or RelayClient(settings.relay_url, settings.relay_key)
+        self.stop = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if not self.client.configured:
+            return
+        self.thread = threading.Thread(target=self.run, name="relay", daemon=True)
+        self.thread.start()
+
+    def run(self) -> None:
+        self._finish_pending()
+        while not self.stop.is_set():
+            try:
+                item = self.client.inbox_next(WAIT_S)
+            except Exception:
+                log.exception("relay poll failed")
+                self.stop.wait(2)
+                continue
+            if not item:
+                continue
+            self.handle(item)
+
+    def handle(self, item: dict[str, Any]) -> dict[str, Any]:
+        message_id = str(item.get("message_id") or "")
+        if not message_id:
+            log.warning("relay item missing message_id")
+            return {}
+        cached = self.store.relay_reply(message_id)
+        if cached is not None:
+            self._reply_safely(message_id, cached)
+            return cached
+        self.store.save_relay_item(message_id, item)
+        try:
+            self.client.ack(message_id)
+        except Exception:
+            log.exception("relay ack failed message_id=%s", message_id)
+        try:
+            output = self.dispatch(item)
+            reply = {"output": output}
+        except Exception as exc:
+            log.exception("relay handle failed message_id=%s", message_id)
+            reply = {"error": {"code": "internal", "message": str(exc)[:500]}}
+        self.store.save_relay_reply(message_id, reply)
+        self._reply_safely(message_id, reply)
+        return reply
+
+    def dispatch(self, item: dict[str, Any]) -> dict[str, Any]:
+        kind = str(item.get("kind") or "")
+        if kind in {"health", "probe"}:
+            body = self.door.describe()
+            return body if kind == "health" else {"status": "ok", "body": body}
+        if kind == "webhook":
+            self._webhook(item)
+            return {}
+        if kind != "call":
+            return {"message": f"unknown inbox kind {kind}"}
+        tool = str(item.get("tool") or "")
+        args = item.get("args") if isinstance(item.get("args"), dict) else {}
+        if not args and isinstance(item.get("arguments"), dict):
+            args = item["arguments"]
+        run_id = _first(item, args, "run_id", "runId")
+        if tool == "submit_order" and run_id and not args.get("run_id"):
+            args = {**args, "run_id": run_id}
+        dedupe = _first(item, args, "webhook_id", "webhook-id", "webhookId") or f"relay:{item.get('message_id')}"
+        cached = self.store.get_webhook_response(dedupe)
+        if cached:
+            return json.loads(cached[0])
+        if tool == "describe":
+            output = self.door.describe()
+        elif tool == "submit_order":
+            output = self.door.submit_order(args)
+        elif tool == "order_status":
+            output = self.door.order_status(args)
+        elif tool == "deliver":
+            output = self.door.deliver(args)
+        else:
+            output = {"message": f"unknown tool {tool}"}
+        self.store.save_webhook_response(dedupe, json.dumps(output), 200)
+        return output
+
+    def _webhook(self, item: dict[str, Any]) -> None:
+        webhook_id = str(item.get("webhook_id") or item.get("webhook-id") or item.get("message_id") or "")
+        if webhook_id and self.store.get_webhook_response(webhook_id):
+            return
+        body = _webhook_body(item)
+        run_id = str(item.get("run_id") or "")
+        order = self.store.order_for_run(run_id)
+        if order is None:
+            raise NotReady(503, "no order for this run")
+        product_id = order["product_id"]
+        version = self.store.get_route(product_id)
+        if not version:
+            raise NotReady(503, "no live version")
+        secret = (order.get("world") or {}).get("webhook_secret") or ""
+        headers = {"content-type": "application/json"}
+        if secret:
+            stamp = str(int(time.time()))
+            headers.update(
+                {
+                    "webhook-id": webhook_id or "relay-webhook",
+                    "webhook-timestamp": stamp,
+                    "webhook-signature": sign(webhook_id or "relay-webhook", stamp, body, secret),
+                }
+            )
+        status, text = self.deployer.forward_webhook(product_id, version, body, headers)
+        if webhook_id:
+            self.store.save_webhook_response(webhook_id, text, status)
+
+    def _finish_pending(self) -> None:
+        for item in self.store.pending_relay_items():
+            if self.stop.is_set():
+                return
+            self.handle(item)
+
+    def _reply_safely(self, message_id: str, reply: dict[str, Any]) -> None:
+        try:
+            if "error" in reply:
+                self.client.reply(message_id, error=reply["error"])
+            else:
+                self.client.reply(message_id, output=reply.get("output") or {})
+        except Exception:
+            log.exception("relay reply failed message_id=%s", message_id)
+
+
+def _first(item: dict[str, Any], args: dict[str, Any], *keys: str) -> str:
+    headers = item.get("headers") if isinstance(item.get("headers"), dict) else {}
+    request = item.get("request") if isinstance(item.get("request"), dict) else {}
+    for source in (item, args, headers, request):
+        if not isinstance(source, dict):
+            continue
+        for key in keys:
+            value = source.get(key)
+            if value not in (None, ""):
+                return str(value)
+    return ""
+
+
+def _webhook_body(item: dict[str, Any]) -> bytes:
+    body = item.get("body")
+    if isinstance(body, (bytes, bytearray)):
+        return bytes(body)
+    if isinstance(body, str) and body:
+        return body.encode("utf-8")
+    if isinstance(body, dict):
+        return json.dumps(body).encode("utf-8")
+    payload = {
+        "type": item.get("type"),
+        "timestamp": item.get("timestamp"),
+        "data": item.get("data") or {},
+    }
+    return json.dumps(payload).encode("utf-8")

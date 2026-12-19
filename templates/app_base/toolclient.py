@@ -117,8 +117,8 @@ class ToolClient:
         if response.status_code >= 400:
             raise ToolError(f"http {response.status_code}", "forbidden")
         try:
-            message = response.json()
-        except json.JSONDecodeError as exc:
+            message = _parse_body(response.content, response.headers.get("content-type", ""), payload.get("id"))
+        except (json.JSONDecodeError, ValueError) as exc:
             raise ToolError("invalid json", "invalid_arguments") from exc
         return message
 
@@ -149,3 +149,25 @@ def _unwrap(message: dict[str, Any]) -> Any:
         return json.loads(joined)
     except json.JSONDecodeError:
         return {"text": joined}
+
+
+def _parse_body(content: bytes, content_type: str, request_id: object) -> dict:
+    text = content.decode("utf-8")
+    stripped = text.lstrip()
+    if "text/event-stream" in (content_type or "").lower() or stripped.startswith("event:") or stripped.startswith("data:"):
+        messages = []
+        data_lines: list[str] = []
+        for line in text.splitlines() + [""]:
+            if line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+            elif line == "" and data_lines:
+                messages.append(json.loads("\n".join(data_lines)))
+                data_lines = []
+        for message in messages:
+            if isinstance(message, dict) and message.get("id") == request_id:
+                return message
+        if messages and isinstance(messages[-1], dict):
+            return messages[-1]
+        raise ValueError("empty event stream")
+    parsed = json.loads(text)
+    return parsed if isinstance(parsed, dict) else {"result": parsed}

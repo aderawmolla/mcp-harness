@@ -1,10 +1,11 @@
 # Known gaps
 
-## Relay transport is not implemented
+## Relay needs the process environment
 
-The front door is signed Streamable HTTP. Sim Hours Relay (outbound inbox
-polling) is not implemented. A run registered as Relay cannot reach this
-process. Use an HTTPS endpoint, or accept that Relay registration will fail.
+Relay starts only when `SIMHOURS_RELAY_URL` and `SIMHOURS_RELAY_KEY` are
+exported. The process does not read `.env`. A live practice copy that
+does not publish `practice_seed` still fails the gate. See the section
+below.
 
 ## Live practice services have no practice_seed tool
 
