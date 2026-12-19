@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP
 
 # Mutation markers. The correct comparisons are the ones written here.
@@ -116,12 +116,17 @@ def decide(facts: dict, mold: dict) -> dict:
             ticket_status="solved",
             action=operational,
             amount=amount,
-            rule_ids=_ids(mold, [operational]),
+            rule_ids=_ids(mold, [operational, "cutoffs"]),
             params=params,
             facts=facts,
             needs_approval=False,
         )
-    missing = [key for key in ("full_refund_days", "approval_limit", "label_fee") if key not in params]
+    complaint = _complaint_intent(facts, labels, params, mold)
+    if complaint:
+        return complaint
+    roles = {item.get("role") for item in (mold.get("tools") or []) if isinstance(item, dict)}
+    needed = ("approval_limit", "label_fee") if ({"skip", "pause", "packing_report"} & roles) else ("full_refund_days", "approval_limit", "label_fee")
+    missing = [key for key in needed if key not in params]
     if missing:
         return _plan(
             status="handled",
@@ -370,6 +375,9 @@ def _plan(
     if signoff:
         sentence = f"{sentence}\n{signoff}"
     line = facts.get("line") or {}
+    week = facts.get("week") or next_open_week(facts, params)
+    until = facts.get("until_week") or _until_week(week, params)
+    meal = facts.get("meal") or _requested_meal(str(facts.get("text") or ""))
     return {
         "status": status,
         "ticket_status": ticket_status,
@@ -384,10 +392,110 @@ def _plan(
         "order_id": facts.get("order_id"),
         "subscription_id": facts.get("subscription_id"),
         "address": facts.get("address"),
+        "week": week,
+        "until_week": until,
+        "meal": meal,
+        "summary": sentence,
         "free_label": action == "replacement",
         "approval_limit": str(params.get("approval_limit") or ""),
         "approval_op": str(params.get("approval_op") or "gt"),
     }
+
+
+def _complaint_intent(facts: dict, labels: set[str], params: dict, mold: dict) -> dict | None:
+    if "missing_parts" in labels and params.get("parts_deduction_pct"):
+        return None
+    if not ({"missing", "spoiled"} & labels):
+        return None
+    amount = _dec((facts.get("line") or {}).get("price_paid") or "0")
+    text = str(facts.get("text") or "").lower()
+    photo = bool(re.search(r"\b(photo|picture|image|attached)\b", text))
+    if "spoiled" in labels and params.get("spoiled_photo_to_card") and photo:
+        action = "refund"
+        kinds = ["credits", "window"]
+    elif "spoiled" in labels:
+        action = "credit"
+        kinds = ["credits"]
+    elif params.get("missing_is_refund"):
+        action = "refund"
+        kinds = ["credits"]
+    else:
+        action = "credit"
+        kinds = ["credits"]
+    needs_approval = False
+    if action in {"refund", "credit"} and params.get("approval_limit") not in (None, ""):
+        if over_limit(amount, Decimal(str(params["approval_limit"])), str(params.get("approval_op") or "gt")):
+            needs_approval = True
+            kinds.append("approval")
+    return _plan(
+        status="deferred" if needs_approval else "handled",
+        ticket_status=None if needs_approval else "solved",
+        action=action,
+        amount=amount,
+        rule_ids=_ids(mold, kinds),
+        params=params,
+        facts=facts,
+        needs_approval=needs_approval,
+    )
+
+
+def next_open_week(facts: dict, params: dict) -> str | None:
+    now = parse_dt(facts.get("virtual_now"))
+    cutoffs = params.get("packing_cutoffs") or {}
+    if now is None:
+        return None
+    if not isinstance(cutoffs, dict) or not cutoffs:
+        return now.date().isoformat()
+    pack_keys = [key for key in ("tue", "thu", "sat") if cutoffs.get(key)]
+    if not pack_keys:
+        pack_keys = list(cutoffs)
+    weekday = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+    for delta in range(0, 21):
+        day = now.date() + timedelta(days=delta)
+        for key in pack_keys:
+            if day.weekday() != weekday.get(str(key)[:3], -1):
+                continue
+            spec = str(cutoffs.get(key) or "")
+            cutoff_at = _cutoff_at(day, spec, now.tzinfo)
+            if cutoff_at is None or now < cutoff_at:
+                return day.isoformat()
+            if params.get("cutoff_next_week", True):
+                later = day + timedelta(days=7)
+                return later.isoformat()
+    return now.date().isoformat()
+
+
+def _cutoff_at(pack_day: date, spec: str, tzinfo) -> datetime | None:
+    parts = spec.lower().replace(":", " ").split()
+    names = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+    if len(parts) < 2 or parts[0][:3] not in names:
+        return None
+    wd = names[parts[0][:3]]
+    try:
+        hour = int(parts[1])
+        minute = int(parts[2]) if len(parts) > 2 else 0
+    except ValueError:
+        return None
+    delta = (pack_day.weekday() - wd) % 7
+    cut_date = pack_day if delta == 0 else pack_day - timedelta(days=delta)
+    return datetime(cut_date.year, cut_date.month, cut_date.day, hour, minute, tzinfo=tzinfo or timezone.utc)
+
+
+def _until_week(week: str | None, params: dict) -> str | None:
+    if not week:
+        return None
+    parsed = parse_date(week)
+    if parsed is None:
+        return week
+    weeks = int(params.get("pause_max_weeks") or 2)
+    return (parsed + timedelta(weeks=weeks)).isoformat()
+
+
+def _requested_meal(text: str) -> str | None:
+    match = re.search(r"\b(?:swap|change)\s+(?:to|for|in)?\s*([A-Za-z][\w\s-]{2,40})", text or "", re.I)
+    if match:
+        return match.group(1).strip()
+    return None
 
 
 def _operational_intent(facts: dict, mold: dict) -> str | None:
@@ -403,7 +511,7 @@ def _operational_intent(facts: dict, mold: dict) -> str | None:
         (
             "packing",
             "packing_report",
-            (r"\bspoiled\b", r"\brotten\b", r"\bmissing\b", r"\bnever arrived\b", r"\bempty box\b", r"didn't arrive"),
+            (r"\bpacking report\b", r"\bfile (the )?packing\b"),
         ),
     )
     for action, role, patterns in checks:

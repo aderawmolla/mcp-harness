@@ -12,6 +12,7 @@ from typing import Any, Callable
 import httpx
 
 from harness.mcp_body import parse_mcp_body
+from harness.world_payload import unwrap_world
 
 log = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ def _unwrap_tool(message: dict[str, Any]) -> Any:
         code, text = _error_parts(result)
         _raise_classified(text, code)
     if "structuredContent" in result and result.get("structuredContent") is not None:
-        return result["structuredContent"]
+        return unwrap_world(result["structuredContent"])
     content = result.get("content") or []
     texts = []
     for block in content:
@@ -238,9 +239,9 @@ def _unwrap_tool(message: dict[str, Any]) -> Any:
             texts.append(block["text"])
     joined = "\n".join(texts).strip()
     if not joined:
-        return result
+        return unwrap_world(result)
     try:
-        return json.loads(joined)
+        return unwrap_world(json.loads(joined))
     except json.JSONDecodeError:
         return joined
 

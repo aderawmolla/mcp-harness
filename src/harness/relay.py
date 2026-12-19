@@ -28,68 +28,48 @@ WAIT_S = 20
 REPLY_LIMIT = 64 * 1024
 FAST_TOOLS = {"describe", "order_status"}
 FAST_KINDS = {"health", "probe"}
+ACK_TIMEOUT = 20.0
+REPLY_TIMEOUT = 20.0
+CMD_ATTEMPTS = 3
 
 
 class RelayError(Exception):
     pass
 
 
-class RelayClient:
+class _RelayConn:
+    """One MCP session. HTTP/1.1 and the relay both serialize a session, so poll
+    and ack/reply must not share this object.
+    """
+
     def __init__(self, url: str, key: str) -> None:
         self.url = url
         self.key = key
         self.session_id: str | None = None
         self._initialized = False
         self._lock = threading.RLock()
-        # One TCP connection. A new TLS handshake per poll/ack/reply blows the 5s describe deadline.
-        self._http = httpx.Client(
+        self._http = self._new_http()
+
+    def _new_http(self) -> httpx.Client:
+        return httpx.Client(
             headers={
-                "Authorization": f"Bearer {key}",
+                "Authorization": f"Bearer {self.key}",
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
             },
-            limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+            limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
         )
 
-    @property
-    def configured(self) -> bool:
-        return bool(self.url and self.key)
-
-    def __repr__(self) -> str:
-        return f"RelayClient(url_set={bool(self.url)}, key_set={bool(self.key)})"
-
-    def inbox_next(self, wait_s: int = WAIT_S) -> dict[str, Any] | None:
-        payload = self.call("endpoint_inbox_next", {"wait_s": wait_s}, timeout=wait_s + 10)
-        if payload is None:
-            return None
-        if isinstance(payload, dict) and "item" in payload:
-            item = payload["item"]
-            return item if isinstance(item, dict) else None
-        if isinstance(payload, dict) and payload.get("kind"):
-            return payload
-        return None
-
-    def ack(self, message_id: str) -> None:
+    def reset(self) -> None:
+        with self._lock:
+            self._initialized = False
+            self.session_id = None
+            old = self._http
+            self._http = self._new_http()
         try:
-            self.call("endpoint_inbox_ack", {"message_id": message_id}, timeout=8)
-        except RelayError as exc:
-            text = str(exc)
-            if "409" in text or "404" in text:
-                return
-            raise
-
-    def reply(self, message_id: str, output: dict[str, Any] | None = None, error: dict[str, str] | None = None) -> None:
-        arguments: dict[str, Any] = {"message_id": message_id}
-        if output is not None:
-            encoded = json.dumps(output)
-            if len(encoded.encode("utf-8")) > REPLY_LIMIT:
-                raise RelayError("relay reply is limited to 64 KiB")
-            arguments["output"] = output
-        elif error is not None:
-            arguments["error"] = error
-        else:
-            raise RelayError("reply needs an output or an error")
-        self.call("endpoint_reply", arguments, timeout=8)
+            old.close()
+        except Exception:
+            pass
 
     def call(self, name: str, arguments: dict[str, Any], *, timeout: float) -> Any:
         self._ensure(timeout)
@@ -116,6 +96,22 @@ class RelayClient:
         except json.JSONDecodeError:
             return joined
 
+    def call_retry(self, name: str, arguments: dict[str, Any], *, timeout: float, attempts: int = CMD_ATTEMPTS) -> Any:
+        last: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                return self.call(name, arguments, timeout=timeout)
+            except RelayError as exc:
+                last = exc
+                text = str(exc)
+                if "409" in text or "404" in text:
+                    raise
+                self.reset()
+                if attempt >= attempts:
+                    break
+                time.sleep(0.3 * attempt)
+        raise last or RelayError("relay request failed")
+
     def _ensure(self, timeout: float) -> None:
         if self._initialized:
             return
@@ -140,37 +136,97 @@ class RelayClient:
             log.info("Sim Hours relay session ready url=%s", self.url)
 
     def _post(self, payload: dict[str, Any], *, timeout: float, allow_empty: bool = False) -> dict[str, Any]:
-        headers: dict[str, str] = {}
+        # One in-flight HTTP request per MCP session. A long-poll on this
+        # connection must not run in parallel with ack/reply on the same session.
         with self._lock:
+            headers: dict[str, str] = {}
             if self.session_id:
                 headers["Mcp-Session-Id"] = self.session_id
-        try:
-            response = self._http.post(self.url, json=payload, headers=headers, timeout=timeout)
-        except httpx.HTTPError as exc:
-            raise RelayError("relay request failed") from exc
-        session = response.headers.get("mcp-session-id")
-        if session:
-            with self._lock:
+            try:
+                response = self._http.post(self.url, json=payload, headers=headers, timeout=timeout)
+            except httpx.HTTPError as exc:
+                raise RelayError("relay request failed") from exc
+            session = response.headers.get("mcp-session-id")
+            if session:
                 self.session_id = session
-        if response.status_code == 202 and allow_empty:
-            return {}
-        if response.status_code >= 400:
-            if response.status_code in {401, 403}:
-                with self._lock:
+            if response.status_code == 202 and allow_empty:
+                return {}
+            if response.status_code >= 400:
+                if response.status_code in {401, 403}:
                     self._initialized = False
                     self.session_id = None
-            raise RelayError(f"relay http {response.status_code}")
-        if not response.content:
-            if allow_empty:
-                return {}
-            raise RelayError("relay returned an empty body")
+                raise RelayError(f"relay http {response.status_code}")
+            if not response.content:
+                if allow_empty:
+                    return {}
+                raise RelayError("relay returned an empty body")
+            try:
+                message = parse_mcp_body(response.content, response.headers.get("content-type", ""), payload.get("id"))
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise RelayError("relay returned an unreadable body") from exc
+            if message.get("error"):
+                raise RelayError(str(message["error"])[:300])
+            return message
+
+
+class RelayClient:
+    def __init__(self, url: str, key: str) -> None:
+        self.url = url
+        self.key = key
+        # inbox_next long-polls for WAIT_S. Ack and reply use a second session so
+        # they are not stuck behind that poll (the 8s timeout / 503 cascade).
+        self._poll = _RelayConn(url, key)
+        self._cmd = _RelayConn(url, key)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url and self.key)
+
+    @property
+    def session_id(self) -> str | None:
+        return self._poll.session_id
+
+    def __repr__(self) -> str:
+        return f"RelayClient(url_set={bool(self.url)}, key_set={bool(self.key)})"
+
+    def inbox_next(self, wait_s: int = WAIT_S) -> dict[str, Any] | None:
+        payload = self._poll.call("endpoint_inbox_next", {"wait_s": wait_s}, timeout=wait_s + 10)
+        if payload is None:
+            return None
+        if isinstance(payload, dict) and "item" in payload:
+            item = payload["item"]
+            return item if isinstance(item, dict) else None
+        if isinstance(payload, dict) and payload.get("kind"):
+            return payload
+        return None
+
+    def ack(self, message_id: str) -> None:
         try:
-            message = parse_mcp_body(response.content, response.headers.get("content-type", ""), payload.get("id"))
-        except (json.JSONDecodeError, ValueError) as exc:
-            raise RelayError("relay returned an unreadable body") from exc
-        if message.get("error"):
-            raise RelayError(str(message["error"])[:300])
-        return message
+            self._cmd.call_retry("endpoint_inbox_ack", {"message_id": message_id}, timeout=ACK_TIMEOUT)
+        except RelayError as exc:
+            text = str(exc)
+            if "409" in text or "404" in text:
+                return
+            raise
+
+    def reply(self, message_id: str, output: dict[str, Any] | None = None, error: dict[str, str] | None = None) -> None:
+        arguments: dict[str, Any] = {"message_id": message_id}
+        if output is not None:
+            encoded = json.dumps(output)
+            if len(encoded.encode("utf-8")) > REPLY_LIMIT:
+                raise RelayError("relay reply is limited to 64 KiB")
+            arguments["output"] = output
+        elif error is not None:
+            arguments["error"] = error
+        else:
+            raise RelayError("reply needs an output or an error")
+        self._cmd.call_retry("endpoint_reply", arguments, timeout=REPLY_TIMEOUT)
+
+    def reset_poll(self) -> None:
+        self._poll.reset()
+
+    def call(self, name: str, arguments: dict[str, Any], *, timeout: float) -> Any:
+        return self._cmd.call(name, arguments, timeout=timeout)
 
 
 class RelayWorker:
@@ -203,27 +259,42 @@ class RelayWorker:
                 item = self.client.inbox_next(WAIT_S)
             except Exception as exc:
                 log.warning("relay poll failed: %s", exc)
+                self.client.reset_poll()
                 self.stop.wait(2)
                 continue
             if not item:
                 continue
             args = item.get("args") if isinstance(item.get("args"), dict) else {}
+            message_id = str(item.get("message_id") or "")
             log.info(
-                "Sim Hours inbox kind=%s tool=%s run_id=%s order_id=%s message_id=%s",
+                "Sim Hours inbox kind=%s tool=%s run_id=%s order_id=%s product_id=%s message_id=%s",
                 item.get("kind"),
                 item.get("tool"),
                 item.get("run_id") or args.get("run_id"),
                 args.get("order_id") or item.get("order_id"),
-                item.get("message_id"),
+                args.get("product_id") or item.get("product_id"),
+                message_id,
             )
+            # Ack on the command session before the next long-poll starts.
+            if message_id:
+                try:
+                    self.client.ack(message_id)
+                except Exception as exc:
+                    log.warning("relay ack failed message_id=%s: %s", message_id, exc)
             kind = str(item.get("kind") or "")
             tool = str(item.get("tool") or "")
             if kind in FAST_KINDS or tool in FAST_TOOLS:
-                self.handle(item)
+                self.handle(item, acked=True)
             else:
-                threading.Thread(target=self.handle, args=(item,), daemon=True, name="relay-slow").start()
+                threading.Thread(
+                    target=self.handle,
+                    args=(item,),
+                    kwargs={"acked": True},
+                    daemon=True,
+                    name="relay-slow",
+                ).start()
 
-    def handle(self, item: dict[str, Any]) -> dict[str, Any]:
+    def handle(self, item: dict[str, Any], acked: bool = False) -> dict[str, Any]:
         message_id = str(item.get("message_id") or "")
         if not message_id:
             log.warning("relay item missing message_id")
@@ -234,10 +305,11 @@ class RelayWorker:
             return cached
         self.store.save_relay_item(message_id, item)
         started = time.monotonic()
-        try:
-            self.client.ack(message_id)
-        except Exception:
-            log.exception("relay ack failed message_id=%s", message_id)
+        if not acked:
+            try:
+                self.client.ack(message_id)
+            except Exception as exc:
+                log.warning("relay ack failed message_id=%s: %s", message_id, exc)
         try:
             output = self.dispatch(item)
             if str(item.get("tool") or "") == "deliver":
@@ -286,6 +358,8 @@ class RelayWorker:
         run_id = _first(item, args, "run_id", "runId")
         if tool == "submit_order" and run_id and args.get("run_id") != run_id:
             args = {**args, "run_id": run_id}
+        if tool == "deliver":
+            args = _deliver_args(self.store, item, args, run_id)
         dedupe = _first(item, args, "webhook_id", "webhook-id", "webhookId") or f"relay:{item.get('message_id')}"
         cached = self.store.get_webhook_response(dedupe)
         if cached:
@@ -352,8 +426,23 @@ class RelayWorker:
                 self.client.reply(message_id, error=reply["error"])
             else:
                 self.client.reply(message_id, output=reply.get("output") or {})
-        except Exception:
-            log.exception("relay reply failed message_id=%s", message_id)
+        except Exception as exc:
+            log.warning("relay reply failed message_id=%s: %s", message_id, exc)
+
+
+def _deliver_args(store: Store, item: dict[str, Any], args: dict[str, Any], run_id: str) -> dict[str, Any]:
+    """Route by the inbox run_id. Factory-check product_id must not steal live tickets."""
+    filled = dict(args)
+    if run_id and not filled.get("run_id"):
+        filled["run_id"] = run_id
+    order = store.order_for_run(run_id) if run_id else None
+    if order is None:
+        order_id = str(filled.get("order_id") or item.get("order_id") or "")
+        order = store.get_order(order_id) if order_id else None
+    if order:
+        filled["product_id"] = order["product_id"]
+        filled.setdefault("run_id", order["run_id"])
+    return filled
 
 
 def _first(item: dict[str, Any], args: dict[str, Any], *keys: str) -> str:

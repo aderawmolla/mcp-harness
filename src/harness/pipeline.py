@@ -295,6 +295,7 @@ class Pipeline:
                     product_id=product_id,
                     people=people,
                     world=client,
+                    request_text=str(order.get("request_text") or ""),
                 )
             else:
                 records = self.interviewer.interview(
@@ -312,7 +313,8 @@ class Pipeline:
             log.warning("policy collection failed product_id=%s: %s", product_id, exc)
             policy = []
         log.info("discovery interviews=%s policy_docs=%s", len(records), len(policy))
-        return view, list(records) + policy, names, listed
+        extras = _seed_texts(order, view)
+        return view, extras + list(records) + policy, names, listed
 
     def _world_call(self, client: WorldClient, name: str, arguments: dict, default: object) -> object:
         try:
@@ -364,6 +366,34 @@ class Pipeline:
         path = Path(root) / "state" / f"{product_id}-{version}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
+
+
+def _seed_texts(order: dict, view: object) -> list[dict]:
+    chunks: list[str] = []
+    if order.get("request_text"):
+        chunks.append(str(order["request_text"]))
+    if isinstance(view, dict):
+        scenario = view.get("scenario") if isinstance(view.get("scenario"), dict) else {}
+        for key in ("instruction_md", "brief", "text"):
+            if view.get(key):
+                chunks.append(str(view[key]))
+            if scenario.get(key):
+                chunks.append(str(scenario[key]))
+    records = []
+    for index, text in enumerate(chunks, start=1):
+        records.append(
+            {
+                "n": 0,
+                "order_id": order.get("order_id"),
+                "product_id": order.get("product_id"),
+                "persona_id": "order",
+                "topic": f"seed-{index}",
+                "question": "order",
+                "answer": text,
+                "source": f"order:{order.get('order_id')}:seed-{index}",
+            }
+        )
+    return records
 
 
 def install(settings: Settings, store: Store, ledger: Ledger, door: FrontDoor) -> tuple[Pipeline, Deployer]:

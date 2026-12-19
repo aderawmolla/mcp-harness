@@ -248,6 +248,35 @@ def test_request_id_returns_the_first_result(tmp_path: Path) -> None:
     assert rows[0]["request_id"] == "req-1"
 
 
+def test_deliver_resolves_product_from_run_id(tmp_path: Path) -> None:
+    door = _door(tmp_path)
+    door.store.insert_order(
+        {
+            "order_id": "larkspur-order-1",
+            "run_id": "01a28f5e-live",
+            "product_id": "larkspur-order-1",
+            "kind": "new_product",
+            "world": {"mcp_url": "check-mcp_url", "factory_token": "t"},
+            "state": "live",
+            "release": "1.0.0",
+            "acceptance": {"accepted": True, "product_id": "larkspur-order-1"},
+        }
+    )
+    door.store.set_route("larkspur-order-1", "1.0.0")
+    door.store.set_route("check-order_id", "1.1.0")
+    result = door.deliver(
+        {
+            "run_id": "01a28f5e-live",
+            "product_id": "check-order_id",
+            "request_id": "req-live",
+            "kind": "ticket.created",
+            "payload": {"ticket_id": "t1"},
+        }
+    )
+    assert result["status"] == "handled"
+    assert result["served_by_version"] == "1.0.0"
+
+
 def test_change_order_requires_product_id(tmp_path: Path) -> None:
     door = _door(tmp_path)
     client = _client(door)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import threading
 import time
@@ -119,3 +120,28 @@ def test_flip_drops_nothing_and_attributes_the_version(tmp_path: Path) -> None:
     finally:
         deployer.stop("p", "1.0.0")
         deployer.stop("p", "1.1.0")
+
+
+def test_forward_dead_version_is_rejected_quickly(tmp_path: Path) -> None:
+    store = Store(tmp_path / "h.db")
+    deployer = Deployer(store, Ledger(tmp_path / "ledger"))
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    store.set_route("p", "1.1.0")
+    store.upsert_version(
+        {
+            "product_id": "p",
+            "version": "1.1.0",
+            "port": 1,
+            "pid": proc.pid,
+            "workdir": str(tmp_path),
+            "commit_sha": "",
+            "status": "healthy",
+        }
+    )
+    started = time.monotonic()
+    body = deployer.forward({"product_id": "p", "request_id": "r1", "kind": "deliver", "payload": {}})
+    assert time.monotonic() - started < 1
+    assert body["status"] == "rejected"
+    assert body["served_by_version"] == "1.1.0"
+    assert "not running" in body["summary"]

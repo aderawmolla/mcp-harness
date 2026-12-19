@@ -111,8 +111,8 @@ class Deployer:
                     "status": "rejected",
                     "summary": "no live version",
                 }
-            info = self.store.get_version(product_id, version)
-            if not info or not info.get("port"):
+            info = self._ready_version(product_id, version)
+            if not info:
                 return {
                     "request_id": arguments.get("request_id"),
                     "status": "rejected",
@@ -137,10 +137,39 @@ class Deployer:
             body["served_by_version"] = version
             body.setdefault("request_id", arguments.get("request_id"))
             return body
+        except httpx.HTTPError as exc:
+            return {
+                "request_id": arguments.get("request_id"),
+                "status": "deferred",
+                "served_by_version": version,
+                "summary": f"forward failed: {exc}"[:2000],
+            }
+        except ValueError as exc:
+            return {
+                "request_id": arguments.get("request_id"),
+                "status": "deferred",
+                "served_by_version": version,
+                "summary": f"forward returned unreadable body: {exc}"[:2000],
+            }
         finally:
             with self.cv:
                 self.inflight[key] = max(0, self.inflight.get(key, 1) - 1)
                 self.cv.notify_all()
+
+    def _ready_version(self, product_id: str, version: str) -> dict[str, Any] | None:
+        info = self.store.get_version(product_id, version)
+        if not info or not info.get("port"):
+            return None
+        proc = self.procs.get((product_id, version))
+        if proc is not None and proc.poll() is not None:
+            return None
+        pid = info.get("pid")
+        if pid:
+            try:
+                os.kill(int(pid), 0)
+            except OSError:
+                return None
+        return info
 
     def forward_webhook(self, product_id: str, version: str, body: bytes, headers: dict[str, str]) -> tuple[int, str]:
         info = self.store.get_version(product_id, version)

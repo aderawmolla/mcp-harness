@@ -125,6 +125,47 @@ def _assert_deliver_schema(body: dict) -> None:
         assert value is not None, key
 
 
+def test_stub_change_deliver_is_handled_even_with_forwarder(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    store = Store(settings.database_path)
+    ledger = Ledger(settings.ledger_dir)
+    door = FrontDoor(settings, store, ledger)
+    pipeline, _deployer = install(settings, store, ledger, door)
+    client = TestClient(create_app(door))
+
+    order = {
+        "order_id": "check-order_id",
+        "run_id": "check-run_id",
+        "kind": "new_product",
+        "world": {"mcp_url": "check-mcp_url", "factory_token": "check-factory_token"},
+    }
+    _tool(client, "submit_order", order, "stub-submit")
+    pipeline.run("check-order_id")
+    change = {
+        "order_id": "check-order-change",
+        "run_id": "check-run-2",
+        "kind": "change",
+        "product_id": "check-order_id",
+        "world": {"mcp_url": "check-mcp_url", "factory_token": "check-factory_token"},
+    }
+    _tool(client, "submit_order", change, "stub-change")
+    pipeline.run("check-order-change")
+    delivered = _tool(
+        client,
+        "deliver",
+        {
+            "product_id": "check-order_id",
+            "request_id": "after-change",
+            "kind": "ticket.created",
+            "payload": {},
+        },
+        "stub-deliver-change",
+    )
+    _assert_deliver_schema(delivered)
+    assert delivered["status"] == "handled"
+    assert delivered["served_by_version"] == "1.1.0"
+
+
 def test_deliver_output_always_has_four_string_fields() -> None:
     body = dump_deliver_output(
         {

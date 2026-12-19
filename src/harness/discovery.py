@@ -10,6 +10,7 @@ from typing import Any
 from harness.config import Settings
 from harness.store import Store
 from harness.world import WorldClient
+from harness.world_payload import reply_text, unwrap_world
 
 TOPICS: dict[str, str] = {
     "success_measure": "What is the success measure for this service, including any numbers or targets?",
@@ -59,15 +60,60 @@ TOOL_QUESTIONS: list[tuple[tuple[str, ...], str, str]] = [
     (("skip",), "skip", "What are the skip rules? Include cutoff times, deadlines, weekly limits, and billing."),
     (("pause",), "pause", "What are the pause rules, including how long, how often, and what happens to billing?"),
     (("cancel",), "cancel", "What are the cancellation rules, including notice, refunds, and fees?"),
-    (("swap",), "swap", "What are the meal swap rules, including cutoffs, limits, and substitutions?"),
+    (("swap",), "swap", "What are the meal swap rules, including cutoffs, limits, substitutions, and allergens?"),
     (("address",), "address", "What are the address-change rules, including cutoffs and which deliveries they affect?"),
-    (("cutoff", "kitchen"), "cutoffs", "What are the kitchen and delivery cutoffs, with exact times and timezone?"),
+    (("cutoff", "kitchen"), "cutoffs", "List every packing cutoff with weekday, clock time, and timezone."),
     (
         ("credit", "refund", "packing"),
         "credits",
-        "When do we refund or credit for missing or spoiled items? Include amounts, fees, and approval limits.",
+        "When do we refund the card versus issue store credit for missing or spoiled items? Include euro amounts, photos, fees, and approval limits.",
     ),
 ]
+
+PERSONA_QUESTIONS: list[tuple[tuple[str, ...], str, str]] = [
+    (
+        ("customer-care", "care-lead", "support"),
+        "ops",
+        "For skip, pause, cancel, and address changes: what is the cutoff, what happens to billing, and what if the customer asks after cutoff?",
+    ),
+    (
+        ("customer-care", "care-lead", "support"),
+        "complaints",
+        "For a missing item or a spoiled box, with and without a photo, do we refund the card or credit, and who approves?",
+    ),
+    (
+        ("kitchen", "operation"),
+        "cutoffs",
+        "List every packing cutoff. Tuesday, Thursday, Saturday boxes: which weekday and time does each close, in which timezone? What happens after cutoff?",
+    ),
+    (
+        ("kitchen", "operation"),
+        "allergens",
+        "What is the allergen rule for meal swaps? If the only swap contains a declared allergen, what do we do?",
+    ),
+    (
+        ("kitchen", "operation"),
+        "packing",
+        "What should the Monday packing report contain, which week does it cover, and which tool files it?",
+    ),
+    (
+        ("account", "finance"),
+        "approval",
+        "What exact euro amount needs your approval before money moves? Is that amount itself included? Which channel?",
+    ),
+    (
+        ("account", "finance"),
+        "money",
+        "For missing items and spoiled items, refund the card or store credit? Any fee? Photo required?",
+    ),
+    (
+        ("account-manager", "office"),
+        "office",
+        "What is different for office or company accounts versus household subscriptions, including invoices and who may change a box?",
+    ),
+]
+
+ASK_ME = re.compile(r"ask me about ([^.?!]+)", re.I)
 
 
 def people_from_view(view: Any) -> list[dict[str, Any]]:
@@ -78,11 +124,14 @@ def people_from_view(view: Any) -> list[dict[str, Any]]:
         return [_normalize_person(item) for item in view]
     if not isinstance(view, dict):
         return []
+    view = unwrap_world(view)
+    if not isinstance(view, dict):
+        return people_from_view(view) if view not in (None, "") else []
     for key in PEOPLE_KEYS:
         found = _as_people(view.get(key))
         if found:
             return found
-    for nested_key in ("data", "world", "view", "result", "structuredContent", "content"):
+    for nested_key in ("data", "world", "view", "result", "structuredContent", "content", "scenario"):
         found = people_from_view(view.get(nested_key))
         if found:
             return found
@@ -243,29 +292,38 @@ def _normalize_person(item: Any) -> dict[str, Any]:
         return {"id": item, "name": item, "role": ""}
     if isinstance(item, dict):
         person = dict(item)
-        persona_id = person.get("id") or person.get("persona_id") or person.get("name")
+        persona_id = person.get("id") or person.get("persona_id") or person.get("name") or person.get("display_name")
         if persona_id:
             person["id"] = str(persona_id)
+        if not person.get("name"):
+            person["name"] = str(person.get("display_name") or persona_id or "")
         return person
     return {"id": str(item), "name": str(item), "role": ""}
 
 
 def _policy_items(raw: Any) -> list[Any]:
+    raw = unwrap_world(raw)
     if isinstance(raw, list):
         return raw
     if not isinstance(raw, dict):
         return []
-    for key in ("policies", "items", "documents", "ids"):
+    for key in ("policies", "items", "documents", "ids", "pages"):
         value = raw.get(key)
         if isinstance(value, list):
             return value
-    if raw.get("id") or raw.get("policy_id"):
+    if raw.get("id") or raw.get("policy_id") or raw.get("page_id"):
         return [raw]
-    return list(raw.values())
+    values = [value for value in raw.values() if value not in (True, False, None)]
+    return values if values and not any(isinstance(item, bool) for item in raw.values()) else []
 
 
 def _read_policy(world: WorldClient, policy_id: str) -> Any:
-    for arguments in ({"policy_id": policy_id}, {"id": policy_id}, {"name": policy_id}):
+    for arguments in (
+        {"policy_id": policy_id},
+        {"page_id": policy_id},
+        {"id": policy_id},
+        {"name": policy_id},
+    ):
         try:
             return world.call("policy_read", arguments)
         except Exception:
@@ -315,6 +373,7 @@ class Interviewer:
         product_id: str,
         people: list[dict[str, Any]],
         world: WorldClient,
+        request_text: str = "",
     ) -> list[dict[str, Any]]:
         used = self.store.questions_used(product_id)
         remaining = self.settings.ask_budget - used
@@ -322,18 +381,28 @@ class Interviewer:
         owners = [
             person
             for person in people
-            if re.search(r"\b(operation|finance|support)", f"{person.get('role', '')}".lower())
+            if re.search(
+                r"account|finance|kitchen|operation|care",
+                f"{person.get('role', '')} {person.get('id', '')}".lower(),
+            )
         ]
-        # One owner is enough. Asking everyone would let an old limit overwrite the change.
-        owners = owners[:1] or people[:1]
+        owners = owners[:3] or people[:2]
+        change_blob = (request_text or "").strip()[:400]
         prompts = [
-            "What changed, including numbers, dates, fees, and limits?",
-            "What stays the same?",
-            "Which existing tickets should keep the old rules, and from which moment?",
+            (
+                f"This change order says: {change_blob} Give the new euro amounts, who approves, "
+                "whether spoiled items with a photo are refunded to the card, and the new packing cutoff."
+                if change_blob
+                else "What changed, including numbers, dates, fees, cutoffs, and limits?"
+            ),
+            "What stays the same, including cutoffs and approval rules that did not move?",
+            "Do tickets opened before this change keep the old approval limit and old cutoff?",
         ]
         for person in owners:
-            for prompt in prompts:
-                questions.append((person, "change", prompt))
+            questions.append((person, "change", prompts[0]))
+        if owners:
+            questions.append((owners[0], "change_keep", prompts[1]))
+            questions.append((owners[0], "change_old_tickets", prompts[2]))
         return self._ask(order_id, product_id, people, world, questions, self.settings.ask_budget, remaining_only=remaining)
 
     def _planned(
@@ -344,9 +413,14 @@ class Interviewer:
             for topic in topics_for(person):
                 planned.append((person, topic, TOPICS[topic]))
         extras = extra_topics(tool_names or [])
-        for person in people[:2]:
+        for person in people:
             for topic, question in extras:
                 planned.append((person, topic, question))
+        for person in people:
+            blob = f"{person.get('role', '')} {person.get('id', '')} {person.get('name', '')}".lower()
+            for keys, topic, question in PERSONA_QUESTIONS:
+                if any(key in blob for key in keys):
+                    planned.append((person, topic, question))
         return planned
 
     def _ask(
@@ -372,11 +446,13 @@ class Interviewer:
             records.append(self._one(order_id, product_id, person, topic, question, world, used + asked + 1))
             asked += 1
             answer = str(records[-1].get("answer") or "")
-            if asked < budget and FOLLOW.search(answer):
-                records.append(
-                    self._one(order_id, product_id, person, topic + "_followup", FOLLOW_UP, world, used + asked + 1)
-                )
-                asked += 1
+            if asked < budget:
+                follow = _followup_question(answer)
+                if follow:
+                    records.append(
+                        self._one(order_id, product_id, person, topic + "_followup", follow, world, used + asked + 1)
+                    )
+                    asked += 1
         if asked:
             self.store.add_questions(product_id, asked)
         return records
@@ -406,7 +482,7 @@ class Interviewer:
                 break
             except Exception as exc:
                 error = exc
-        answer = _answer_text(raw) if raw is not None else f"ask_person failed: {error}"
+        answer = reply_text(raw) if raw is not None else f"ask_person failed: {error}"
         record = {
             "n": number,
             "order_id": order_id,
@@ -429,11 +505,18 @@ class Interviewer:
         return self.settings.conversations_dir / safe / f"{number:03d}.json"
 
 
+def _followup_question(answer: str) -> str | None:
+    match = ASK_ME.search(answer or "")
+    if match:
+        topic = match.group(1).strip()
+        return (
+            f"Please give the exact numbers, cutoffs, euro amounts, exceptions, and deadlines for {topic}. "
+            "Say what is included and what is excluded."
+        )
+    if FOLLOW.search(answer or ""):
+        return FOLLOW_UP
+    return None
+
+
 def _answer_text(raw: Any) -> str:
-    if isinstance(raw, str):
-        return raw
-    if isinstance(raw, dict):
-        for key in ("answer", "text", "message", "reply"):
-            if raw.get(key):
-                return str(raw[key])
-    return json.dumps(raw)
+    return reply_text(raw)

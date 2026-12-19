@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from classify import classify
-from engine import decide, idempotency_key, over_limit
+from engine import decide, idempotency_key, next_open_week, over_limit
 from toolclient import ToolClient, ToolError
 
 ALIASES = {
@@ -39,6 +39,9 @@ ALIASES = {
     "approval_id": ("approval_id", "approvalId", "id"),
     "subscription_id": ("subscription_id", "subscriptionId", "sub_id"),
     "address": ("address", "delivery_address", "shipping_address", "new_address"),
+    "lines": ("lines", "items", "meals"),
+    "week": ("week", "delivery_week", "target_week"),
+    "meal": ("meal", "meal_name", "new_meal"),
 }
 
 
@@ -83,7 +86,7 @@ def create_server(mold_path: str) -> FastAPI:
         except ToolError as exc:
             result = {
                 "request_id": request_id,
-                "status": "rejected",
+                "status": "deferred" if exc.temporary else "rejected",
                 "served_by_version": version,
                 "summary": f"{exc.code}: {exc}"[:2000],
             }
@@ -114,6 +117,7 @@ def create_server(mold_path: str) -> FastAPI:
                 return JSONResponse({"ok": True, "duplicate": True})
         if payload.get("type") == "approval.decided":
             _approval(mold, tools, state, payload.get("data") or {}, version)
+        # refund.settled and other money events are recorded by event_id; no extra mutation.
         with state.lock:
             if event_id and event_id not in state.data["events"]:
                 state.data["events"].append(event_id)
@@ -125,29 +129,44 @@ def create_server(mold_path: str) -> FastAPI:
 
 def _deliver(mold: dict, tools: ToolClient, state: State, body: dict, version: str) -> dict[str, Any]:
     request_id = str(body.get("request_id") or "")
-    payload = body.get("payload") or {}
+    kind = str(body.get("kind") or "")
+    payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
+    if "packing" in kind.lower() and "ticket" not in kind.lower():
+        return _packing_job(mold, tools, body, payload, version)
     ticket_id = _pick(payload, "ticket_id") or _pick(payload, "id")
     if not ticket_id:
         return _result(request_id, version, "rejected", "payload has no ticket id")
     get_ticket = _role(mold, "get_ticket")
-    ticket = _call_schema(tools, get_ticket, mold, {"ticket_id": ticket_id}) if get_ticket else payload
+    ticket: Any = payload
+    if get_ticket:
+        try:
+            ticket = _unwrap(_call_schema(tools, get_ticket, mold, {"ticket_id": ticket_id}))
+        except ToolError as exc:
+            if not exc.temporary:
+                raise
+            ticket = payload
     if not isinstance(ticket, dict):
         ticket = {"text": str(ticket), "ticket_id": ticket_id}
-    text = str(_pick(ticket, "text") or "")
+    ticket = _unwrap(ticket)
+    if payload.get("order_id") and not _pick(ticket, "order_id"):
+        ticket = {**ticket, "order_id": payload.get("order_id")}
+    text = str(_pick(ticket, "text") or _pick(payload, "text") or "")
     labels = classify(text, mold.get("keywords") or {})
     order, email_matches = _load_order(mold, tools, ticket)
+    order = _unwrap(order) if order else order
     line = _select_line(order, text)
     subscription_id = (
         _pick(ticket, "subscription_id")
         or (_pick(order, "subscription_id") if order else None)
         or _load_subscription(mold, tools, ticket, order)
     )
+    params = mold.get("parameters") or {}
     facts = {
         "ticket_id": ticket_id,
         "text": text,
         "opened_at": _pick(ticket, "opened_at"),
         "virtual_now": body.get("virtual_now"),
-        "order_id": _pick(order, "order_id") if order else _pick(ticket, "order_id"),
+        "order_id": _pick(order, "order_id") if order else _pick(ticket, "order_id") or payload.get("order_id"),
         "subscription_id": subscription_id,
         "address": _pick(payload, "address") or _pick(ticket, "address"),
         "email_matches": email_matches,
@@ -155,14 +174,36 @@ def _deliver(mold: dict, tools: ToolClient, state: State, body: dict, version: s
         "delivery_date": _pick(order, "delivery_date") if order else None,
         "shipping_fee": _pick(order, "shipping_fee") if order else "0",
         "open_dispute": bool(_pick(order, "open_dispute")) if order else False,
-        "recent_returns": _returns(mold, tools, ticket, mold.get("parameters") or {}),
+        "recent_returns": _returns(mold, tools, ticket, params),
         "line": line,
         "labels": sorted(labels),
+        "week": payload.get("week") or next_open_week({"virtual_now": body.get("virtual_now")}, params),
+        "meal": payload.get("meal"),
     }
     plan = decide(facts, mold)
     _execute(mold, tools, state, plan, ticket_id, request_id, labels)
     summary = plan["reply"].replace("\n", " ")[:2000]
     return _result(request_id, version, plan["status"], summary)
+
+
+def _packing_job(mold, tools, body: dict, payload: dict, version: str) -> dict[str, Any]:
+    request_id = str(body.get("request_id") or "")
+    params = mold.get("parameters") or {}
+    week = str(payload.get("week") or next_open_week({"virtual_now": body.get("virtual_now")}, params) or "")
+    summary = str(payload.get("summary") or "Weekly packing report.")
+    name = _role(mold, "packing_report")
+    if name:
+        _call_schema(
+            tools,
+            name,
+            mold,
+            {
+                "week": week,
+                "summary": summary,
+                "idempotency_key": idempotency_key("packing", week or request_id, "report"),
+            },
+        )
+    return _result(request_id, version, "handled", f"packing report filed for {week or 'this week'}")
 
 
 def _execute(mold, tools, state, plan, ticket_id, request_id, labels) -> None:
@@ -218,6 +259,10 @@ def _ops(mold, tools, plan, ticket_id, request_id) -> None:
                 "address": plan.get("address"),
                 "status": "solved",
                 "text": plan.get("reply"),
+                "week": plan.get("week"),
+                "until_week": plan.get("until_week"),
+                "meal": plan.get("meal"),
+                "summary": plan.get("summary") or plan.get("reply"),
             },
         )
     if plan["action"] == "packing" and str(plan.get("amount") or "0") not in {"0", "0.00"}:
@@ -262,13 +307,19 @@ def _call_schema(tools, name: str, mold: dict, candidates: dict) -> Any:
         "subject": "ticket_id",
         "week": "week",
         "weeks": "weeks",
+        "until_week": "until_week",
+        "meal": "meal",
+        "summary": "summary",
+        "customer": "customer",
+        "reason": "reason",
     }
     if props:
         args = {}
-        for prop in props:
+        for prop, spec in props.items():
             source = alias.get(prop, prop)
-            if candidates.get(source) not in (None, ""):
-                args[prop] = candidates[source]
+            value = candidates.get(source)
+            if value not in (None, ""):
+                args[prop] = _coerce_arg(value, spec if isinstance(spec, dict) else {})
         return tools.call(name, args)
     args = {key: value for key, value in candidates.items() if value not in (None, "")}
     try:
@@ -333,15 +384,18 @@ def _replace(mold, tools, plan, ticket_id, request_id) -> bool:
 def _money(mold, tools, plan, ticket_id) -> None:
     role = "credit" if plan["action"] == "credit" else "refund"
     name = _role(mold, role)
-    if not name or not plan.get("order_id") or not plan.get("line_id"):
+    if not name or not plan.get("order_id"):
         return
-    tools.call(
+    _call_schema(
+        tools,
         name,
+        mold,
         {
             "order_id": plan["order_id"],
-            "line_id": plan["line_id"],
+            "line_id": plan.get("line_id"),
             "amount": plan["amount"],
-            "idempotency_key": idempotency_key(role, ticket_id, plan["line_id"]),
+            "reason": plan.get("action") or role,
+            "idempotency_key": idempotency_key(role, ticket_id, plan.get("line_id") or "none"),
         },
     )
 
@@ -364,8 +418,10 @@ def _ask_approval(mold, tools, state, plan, ticket_id, request_id) -> None:
     name = _role(mold, "request_approval")
     approval_id = f"local-{ticket_id}-{plan.get('line_id')}"
     if name:
-        result = tools.call(
+        result = _call_schema(
+            tools,
             name,
+            mold,
             {
                 "channel": plan.get("channel") or "",
                 "subject": ticket_id,
@@ -456,11 +512,15 @@ def _needs_approval_now(plan: dict, mold: dict) -> bool:
 def _load_order(mold, tools, ticket) -> tuple[dict | None, bool]:
     order_id = _pick(ticket, "order_id")
     email = _pick(ticket, "email")
+    customer = _pick(ticket, "customer") or email
     if order_id and _role(mold, "get_order"):
-        order = tools.call(_role(mold, "get_order"), {"order_id": order_id})
+        order = _unwrap(tools.call(_role(mold, "get_order"), {"order_id": order_id}))
         return (order if isinstance(order, dict) else None), True
-    if email and _role(mold, "find_orders"):
-        found = tools.call(_role(mold, "find_orders"), {"email": email})
+    finder = _role(mold, "find_orders")
+    if (email or customer) and finder:
+        found = _unwrap(
+            _call_schema(tools, finder, mold, {"email": email, "customer": customer or email, "query": email or customer})
+        )
         orders = []
         if isinstance(found, dict):
             orders = found.get("orders") or []
@@ -548,6 +608,42 @@ def _role(mold: dict, role: str) -> str | None:
         if item.get("role") == role and item.get("name"):
             return str(item["name"])
     return None
+
+
+def _unwrap(obj: Any) -> Any:
+    if isinstance(obj, str):
+        stripped = obj.strip()
+        if stripped[:1] in "{[":
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError:
+                return obj
+        else:
+            return obj
+    if not isinstance(obj, dict):
+        return obj
+    data = obj["data"] if obj.get("ok") is True and "data" in obj else obj
+    if isinstance(data, dict) and data.get("response") is not None and data.get("tool"):
+        return data["response"]
+    return data
+
+
+def _coerce_arg(value: Any, spec: dict) -> Any:
+    typ = spec.get("type")
+    desc = str(spec.get("description") or "").lower()
+    if typ == "integer":
+        from decimal import Decimal
+
+        text = str(value).replace(",", "")
+        number = Decimal(text)
+        if any(token in desc for token in ("minor", "pence", "cent")):
+            return int((number * 100).quantize(Decimal("1")))
+        return int(number)
+    if typ == "string":
+        return str(value)
+    if typ == "boolean":
+        return bool(value)
+    return value
 
 
 def _pick(data: Any, alias: str) -> Any:

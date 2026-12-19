@@ -154,6 +154,8 @@ class Store:
             product_id = row["product_id"] if row else order_id
             self._conn.execute("DELETE FROM deliveries WHERE product_id = ?", (product_id,))
             self._conn.execute("DELETE FROM question_budget WHERE order_id = ?", (order_id,))
+            self._conn.execute("DELETE FROM routing WHERE product_id = ?", (product_id,))
+            self._conn.execute("DELETE FROM versions WHERE product_id = ?", (product_id,))
             self._conn.execute("DELETE FROM orders WHERE order_id = ?", (order_id,))
             self._conn.commit()
 

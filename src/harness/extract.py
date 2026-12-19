@@ -11,6 +11,8 @@ import json
 import re
 from typing import Any
 
+from harness.world_payload import unwrap_world
+
 KNOWN_PARAMS = {
     "full_refund_days",
     "window_inclusive",
@@ -34,6 +36,12 @@ KNOWN_PARAMS = {
     "cancel_notice_days",
     "swap_cutoff",
     "address_cutoff",
+    "packing_cutoffs",
+    "packing_tz",
+    "allergen_swap_refuse",
+    "spoiled_photo_to_card",
+    "missing_is_refund",
+    "cutoff_next_week",
 }
 
 MONTHS = {
@@ -68,9 +76,22 @@ def extract_records(records: list[dict[str, Any]]) -> dict[str, Any]:
         if not text.strip():
             continue
         parsed = _maybe_json(text)
+        parsed = unwrap_world(parsed if parsed is not None else text)
+        parsed = parsed if isinstance(parsed, (dict, list)) else None
         if parsed is not None:
             _absorb(parsed, parameters)
+            text = _flatten_for_search(parsed, text)
         low = text.lower()
+
+        euro_more = re.search(r"€\s*(\d+(?:[.,]\d+)?)\s*or more", text, re.I)
+        euro_over = re.search(r"(?:over|above|more than)\s*€\s*(\d+(?:[.,]\d+)?)", text, re.I)
+        euro_limit = re.search(r"€\s*(\d+(?:[.,]\d+)?).{0,40}(approval|approves)", text, re.I)
+        if euro_more:
+            hit("approval", text, source, approval_limit=_money(euro_more.group(1)), approval_op="gte")
+        elif euro_over:
+            hit("approval", text, source, approval_limit=_money(euro_over.group(1)), approval_op="gt")
+        elif euro_limit and "approval" not in parameters:
+            hit("approval", text, source, approval_limit=_money(euro_limit.group(1)), approval_op="gte")
 
         limit = re.search(r"above \$(\d+(?:\.\d+)?)", text, re.I)
         if limit:
@@ -197,6 +218,28 @@ def extract_records(records: list[dict[str, Any]]) -> dict[str, Any]:
         if "pause" in low and re.search(r"week|month", low):
             weeks = re.search(r"(\d+)\s+weeks?", text, re.I)
             hit("pause", text, source, **({"pause_max_weeks": int(weeks.group(1))} if weeks else {}))
+        if re.search(r"after the cutoff applies to the following week", text, re.I):
+            hit("skip", text, source, cutoff_next_week=True)
+        if re.search(r"never swap.{0,80}allergen|allergen.{0,40}refuse", text, re.I):
+            hit("swap", text, source, allergen_swap_refuse=True)
+        if re.search(r"spoiled.{0,40}photo.{0,40}refund|photo.{0,40}refunded to the card", text, re.I):
+            hit("credits", text, source, spoiled_photo_to_card=True)
+        if re.search(r"refunds for missing|missing items.{0,30}refund", text, re.I):
+            hit("credits", text, source, missing_is_refund=True)
+        cutoffs = _cutoffs_from_text(text)
+        if cutoffs:
+            existing = dict(parameters.get("packing_cutoffs") or {})
+            existing.update(cutoffs)
+            hit("cutoffs", text, source, packing_cutoffs=existing, packing_tz="Europe/Dublin")
+        moved = re.search(
+            r"thursday'?s? packing cutoff moves to ([a-z]+) (\d{1,2}:\d{2})",
+            text,
+            re.I,
+        )
+        if moved:
+            existing = dict(parameters.get("packing_cutoffs") or {})
+            existing["thu"] = f"{moved.group(1)[:3].lower()} {moved.group(2)}"
+            hit("cutoffs", text, source, packing_cutoffs=existing)
 
     return {"parameters": parameters, "sources": sources, "texts": texts}
 
@@ -218,6 +261,10 @@ def _absorb(obj: Any, parameters: dict[str, Any], depth: int = 0) -> None:
         for key, value in obj.items():
             if key in KNOWN_PARAMS and value not in (None, ""):
                 parameters.setdefault(key, value)
+            elif key == "cutoffs" and isinstance(value, dict):
+                parameters.setdefault("packing_cutoffs", {str(k)[:3].lower(): str(v).lower() for k, v in value.items()})
+            elif key in {"tz", "timezone"} and value:
+                parameters.setdefault("packing_tz", str(value))
             else:
                 _absorb(value, parameters, depth + 1)
     elif isinstance(obj, list):
@@ -228,3 +275,38 @@ def _absorb(obj: Any, parameters: dict[str, Any], depth: int = 0) -> None:
 def _month_day(month: str, day: str) -> str:
     number = MONTHS[month.lower()]
     return f"{number:02d}-{int(day):02d}"
+
+
+def _money(raw: str) -> str:
+    return str(raw).replace(",", "").replace(" ", "")
+
+
+def _flatten_for_search(parsed: Any, original: str) -> str:
+    if isinstance(parsed, dict):
+        reply = parsed.get("reply") or parsed.get("text") or parsed.get("answer")
+        if reply:
+            return f"{original}\n{reply}"
+        if parsed.get("cutoffs"):
+            return f"{original}\n{json.dumps(parsed)}"
+    return original
+
+
+def _cutoffs_from_text(text: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    parsed = unwrap_world(text)
+    if isinstance(parsed, dict) and isinstance(parsed.get("cutoffs"), dict):
+        for key, value in parsed["cutoffs"].items():
+            found[str(key)[:3].lower()] = str(value).lower()
+        return found
+    pattern = re.compile(
+        r"(tuesday|thursday|saturday|tue|thu|sat)\s+boxes?\s+(?:close|closes|cutoff|cut off)\s+"
+        r"(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|fri|sat)\s+"
+        r"(\d{1,2}:\d{2})",
+        re.I,
+    )
+    short = {"tuesday": "tue", "thursday": "thu", "saturday": "sat"}
+    for pack, close, clock in pattern.findall(text or ""):
+        key = short.get(pack.lower(), pack.lower()[:3])
+        day = close.lower()[:3]
+        found[key] = f"{day} {clock}"
+    return found

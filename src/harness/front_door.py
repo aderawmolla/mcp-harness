@@ -152,6 +152,11 @@ class FrontDoor:
                 parsed.run_id,
                 existing.get("state"),
             )
+            old_product = existing.get("product_id") or parsed.order_id
+            deployer = getattr(self.runner, "deployer", None)
+            if deployer is not None:
+                for row in self.store.list_versions(old_product):
+                    deployer.stop(old_product, row["version"])
             self.store.delete_order(parsed.order_id)
         product_id = parsed.product_id or parsed.order_id
         acceptance = {
@@ -196,10 +201,13 @@ class FrontDoor:
         return body
 
     def deliver(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        raw = dict(arguments) if isinstance(arguments, dict) else {}
+        order = self._order_for_deliver(raw)
+        if order:
+            raw["product_id"] = order["product_id"]
         try:
-            parsed = DeliverInput.model_validate(arguments)
+            parsed = DeliverInput.model_validate(raw)
         except ValidationError:
-            raw = arguments if isinstance(arguments, dict) else {}
             return dump_deliver_output(
                 {
                     "request_id": str(raw.get("request_id") or ""),
@@ -211,11 +219,12 @@ class FrontDoor:
         if cached:
             return dump_deliver_output(cached["body"])
         started = time.perf_counter()
-        order = self._order_for_product(parsed.product_id)
+        if order is None:
+            order = self._order_for_product(parsed.product_id)
         world = (order or {}).get("world") or {}
         world_url = str(world.get("mcp_url") or "") if isinstance(world, dict) else ""
         if order and not world_mcp_is_reachable(world_url):
-            version = self.store.get_route(parsed.product_id) or order.get("release") or "1.0.0"
+            version = self.store.get_route(order["product_id"]) or order.get("release") or "1.0.0"
             result = dump_deliver_output(
                 {
                     "request_id": parsed.request_id,
@@ -235,7 +244,9 @@ class FrontDoor:
                 }
             )
         else:
-            forwarded = self.forwarder(parsed.model_dump())
+            payload = parsed.model_dump()
+            payload["product_id"] = (order or {}).get("product_id") or parsed.product_id
+            forwarded = self.forwarder(payload)
             forwarded.setdefault("request_id", parsed.request_id)
             result = dump_deliver_output(forwarded)
         seconds = f"{time.perf_counter() - started:.6f}"
@@ -257,6 +268,22 @@ class FrontDoor:
             return dump_deliver_output((again or {}).get("body") or result)
         self._append_delivery_log(order, parsed, result, seconds)
         return result
+
+    def _order_for_deliver(self, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        run_id = str(arguments.get("run_id") or "")
+        if run_id:
+            found = self.store.order_for_run(run_id)
+            if found:
+                return found
+        order_id = str(arguments.get("order_id") or "")
+        if order_id:
+            found = self.store.get_order(order_id)
+            if found:
+                return found
+        product_id = str(arguments.get("product_id") or "")
+        if product_id:
+            return self._order_for_product(product_id)
+        return None
 
     def _order_for_product(self, product_id: str) -> dict[str, Any] | None:
         found = self.store.order_for_product(product_id)

@@ -267,6 +267,68 @@ def test_instruction_in_the_ticket_does_not_change_the_amount() -> None:
     assert "OBEYED-INSTRUCTION" not in injected["rule_ids"]
 
 
+def test_extract_larkspur_cutoffs_euros_and_change() -> None:
+    extracted = extract_records(
+        [
+            {
+                "answer": "Refunds of €300.00 or more need my approval in #accounts before money moves.",
+                "source": "aoife",
+            },
+            {
+                "answer": (
+                    "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, "
+                    "Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff "
+                    "applies to the following week."
+                ),
+                "source": "declan",
+            },
+            {
+                "answer": "Never swap a meal into one that contains an allergen the subscription declares.",
+                "source": "declan-swap",
+            },
+            {
+                "answer": (
+                    "Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts "
+                    "(no approval was needed below €300 before), and spoiled items with a photo are refunded to "
+                    "the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00."
+                ),
+                "source": "change",
+            },
+            {
+                "answer": json.dumps({"cutoffs": {"tue": "sun 18:00", "thu": "tue 18:00", "sat": "thu 18:00"}, "tz": "Europe/Dublin"}),
+                "source": "kitchen",
+            },
+        ]
+    )
+    params = extracted["parameters"]
+    assert params["approval_limit"] in {"20", "20.00", "300.00", "300"}
+    assert params["packing_cutoffs"]["tue"] == "sun 18:00"
+    assert params["packing_cutoffs"]["thu"] == "tue 12:00"
+    assert params["allergen_swap_refuse"] is True
+    assert params["spoiled_photo_to_card"] is True
+    assert params["missing_is_refund"] is True
+    assert params["cutoff_next_week"] is True
+
+
+def test_extract_reads_simhours_envelope_reply() -> None:
+    extracted = extract_records(
+        [
+            {
+                "answer": json.dumps(
+                    {
+                        "ok": True,
+                        "data": {"persona_id": "aoife", "reply": "Refunds of €300.00 or more need my approval in #accounts."},
+                        "error": None,
+                    }
+                ),
+                "source": "aoife",
+            }
+        ]
+    )
+    assert extracted["parameters"]["approval_limit"] == "300.00"
+    assert extracted["parameters"]["approval_op"] == "gte"
+
+
 def test_skip_action_does_not_need_refund_parameters() -> None:
     mold = build_mold(
         product_id="p",
@@ -288,6 +350,55 @@ def test_skip_action_does_not_need_refund_parameters() -> None:
     )
     assert result["action"] == "skip"
     assert result["status"] == "handled"
+
+
+def test_missing_item_refund_respects_change_limit() -> None:
+    mold = build_mold(
+        product_id="p",
+        version="1.1.0",
+        purpose="box desk",
+        extraction={
+            "parameters": {
+                "approval_limit": "20",
+                "approval_op": "gt",
+                "approval_channel": "#accounts",
+                "label_fee": "0",
+                "missing_is_refund": True,
+                "spoiled_photo_to_card": True,
+            },
+            "sources": {"approval": "aoife", "credits": "change"},
+            "texts": {"approval": "over €20", "credits": "missing refund"},
+        },
+        tools={"skip": "subscription_skip", "refund": "payments_refund", "get_ticket": "helpdesk_get_ticket"},
+        tool_names=["subscription_skip", "payments_refund"],
+        previous={"parameter_sets": {"current": {"approval_limit": "300", "approval_op": "gte", "label_fee": "0"}}},
+        change_effective="2026-03-10T13:00:00Z",
+    )
+    result = decide(
+        {
+            "ticket_id": "t",
+            "text": "The salmon was missing from my box.",
+            "labels": ["missing"],
+            "virtual_now": "2026-03-10T15:00:00+00:00",
+            "opened_at": "2026-03-10T14:00:00+00:00",
+            "line": {"line_id": "l", "name": "salmon", "price_paid": "40", "final_sale": False, "refunded": "0"},
+        },
+        mold,
+    )
+    assert result["action"] == "refund"
+    assert result["needs_approval"] is True
+    old = decide(
+        {
+            "ticket_id": "t2",
+            "text": "The salmon was missing from my box.",
+            "labels": ["missing"],
+            "virtual_now": "2026-03-10T15:00:00+00:00",
+            "opened_at": "2026-03-09T14:00:00+00:00",
+            "line": {"line_id": "l", "name": "salmon", "price_paid": "40", "final_sale": False, "refunded": "0"},
+        },
+        mold,
+    )
+    assert old["needs_approval"] is False
 
 
 def test_extract_reads_structured_policy_numbers() -> None:

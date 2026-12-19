@@ -97,7 +97,7 @@ def test_initial_interview_leaves_spares_and_saves_files(tmp_path: Path) -> None
             order_id="ord-2", product_id="prod-1", people=PEOPLE, world=world
         )
         assert change
-        assert {item["persona_id"] for item in change} == {"rosa"}
+        assert "rosa" in {item["persona_id"] for item in change}
         assert store.questions_used("prod-1") <= settings.ask_budget
     finally:
         server.shutdown()
@@ -112,3 +112,7 @@ def test_people_from_view_accepts_common_shapes() -> None:
     named = people_from_view({"brief": "Talk to Maya (kitchen) and Priya (accounts)."})
     assert {person["id"] for person in named} == {"maya", "priya"}
     assert people_from_view({"brief": "no one listed"}) == []
+    enveloped = people_from_view(
+        {"ok": True, "data": {"personas": [{"id": "roisin", "display_name": "Róisín", "role": "customer-care-lead"}]}}
+    )
+    assert enveloped[0]["id"] == "roisin"

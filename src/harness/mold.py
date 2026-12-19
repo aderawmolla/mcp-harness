@@ -136,11 +136,19 @@ def build_mold(
             }
         )
 
+    current = parameter_sets["current"]
+    box_desk = bool(tools.get("skip") or tools.get("pause") or tools.get("packing_report"))
+    if box_desk:
+        current.setdefault("label_fee", "0")
+        current.setdefault("window_inclusive", True)
+        current.setdefault("cap_at_paid", True)
+        if "approval_limit" in current and "approval_op" not in current:
+            current["approval_op"] = "gte"
     open_questions = []
-    for needed in ("full_refund_days", "approval_limit", "label_fee"):
-        current = parameter_sets["current"]
-        if needed not in current:
-            open_questions.append(f"missing parameter {needed}")
+    needed = ("approval_limit", "label_fee") if box_desk else ("full_refund_days", "approval_limit", "label_fee")
+    for key in needed:
+        if key not in current:
+            open_questions.append(f"missing parameter {key}")
 
     decisions = [
         {
@@ -273,11 +281,13 @@ def _params_for(kind: str, parameters: dict[str, Any]) -> dict[str, Any]:
         "retry": ["retry_temporary"],
         "untrusted_text": ["ticket_text_is_data"],
         "policy_select": ["stick_to_previous_policy"],
-        "skip": ["skip_cutoff"],
+        "skip": ["skip_cutoff", "cutoff_next_week"],
         "pause": ["pause_max_weeks"],
         "cancel": ["cancel_notice_days"],
-        "swap": ["swap_cutoff"],
+        "swap": ["swap_cutoff", "allergen_swap_refuse"],
         "address": ["address_cutoff"],
+        "cutoffs": ["packing_cutoffs", "packing_tz"],
+        "credits": ["spoiled_photo_to_card", "missing_is_refund"],
     }
     return {key: parameters[key] for key in groups.get(kind, []) if key in parameters}
 
@@ -316,6 +326,6 @@ def _keywords() -> dict[str, list[str]]:
         "cancel": ["cancel my subscription", "cancel the plan", "cancel my plan"],
         "swap": ["swap meal", "swap the", "different meal", "change meal"],
         "address": ["change address", "new address", "delivery address", "update address"],
-        "spoiled": ["spoiled", "rotten", "sour", "bad taste", "went bad"],
-        "missing": ["missing item", "missing meal", "never arrived", "empty box", "didn't arrive"],
+        "spoiled": ["spoiled", "rotten", "sour", "bad taste", "went bad", "off", "mouldy"],
+        "missing": ["missing item", "missing meal", "never arrived", "empty box", "didn't arrive", "wasn't in"],
     }

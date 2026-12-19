@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 import time
 from typing import Any, Callable
 
@@ -26,7 +27,7 @@ class ToolClient:
         url: str,
         token: str,
         *,
-        timeout_s: float = 3.0,
+        timeout_s: float = 15.0,
         max_attempts: int = 4,
         sleep: Callable[[float], None] = time.sleep,
         rng: Callable[[], float] = random.random,
@@ -41,53 +42,65 @@ class ToolClient:
         self.monotonic = monotonic
         self.session_id: str | None = None
         self._ready = False
+        self._lock = threading.RLock()
+        self._gate = threading.BoundedSemaphore(6)
+        self._http = httpx.Client(
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
+        )
 
     def call(self, name: str, arguments: dict[str, Any], *, deadline: float | None = None) -> Any:
         if not name:
             raise ToolError("tool name is empty", "invalid_arguments")
-        self._ensure(deadline)
-        payload = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": name, "arguments": arguments},
-        }
-        attempt = 0
-        while True:
-            attempt += 1
-            timeout = self._timeout(deadline)
-            try:
-                message = self._post(payload, timeout)
-                return _unwrap(message)
-            except ToolError as exc:
-                if not exc.temporary or attempt >= self.max_attempts:
-                    raise
-                self._backoff(attempt, deadline)
-
-    def _ensure(self, deadline: float | None) -> None:
-        if self._ready:
-            return
-        self._post(
-            {
+        with self._gate:
+            self._ensure(deadline)
+            payload = {
                 "jsonrpc": "2.0",
                 "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {},
-                    "clientInfo": {"name": "product", "version": "0"},
-                },
-            },
-            self._timeout(deadline),
-        )
-        try:
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            }
+            attempt = 0
+            while True:
+                attempt += 1
+                timeout = self._timeout(deadline)
+                try:
+                    message = self._post(payload, timeout)
+                    return _unwrap(message)
+                except ToolError as exc:
+                    if not exc.temporary or attempt >= self.max_attempts:
+                        raise
+                    self._backoff(attempt, deadline)
+
+    def _ensure(self, deadline: float | None) -> None:
+        with self._lock:
+            if self._ready:
+                return
             self._post(
-                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "product", "version": "0"},
+                    },
+                },
                 self._timeout(deadline),
             )
-        except ToolError:
-            pass
-        self._ready = True
+            try:
+                self._post(
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    self._timeout(deadline),
+                )
+            except ToolError:
+                pass
+            self._ready = True
 
     def _timeout(self, deadline: float | None) -> float:
         if deadline is None:
@@ -104,21 +117,20 @@ class ToolClient:
         self.sleep(delay)
 
     def _post(self, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/json, text/event-stream",
-            "Content-Type": "application/json",
-        }
-        if self.session_id:
-            headers["Mcp-Session-Id"] = self.session_id
+        headers = {}
+        with self._lock:
+            if self.session_id:
+                headers["Mcp-Session-Id"] = self.session_id
         try:
-            response = httpx.post(self.url, json=payload, headers=headers, timeout=timeout)
+            response = self._http.post(self.url, json=payload, headers=headers, timeout=timeout)
         except httpx.TimeoutException as exc:
             raise ToolError("timeout", "timeout", temporary=True) from exc
         except httpx.TransportError as exc:
             raise ToolError("service_unavailable", "service_unavailable", temporary=True) from exc
-        if response.headers.get("mcp-session-id"):
-            self.session_id = response.headers["mcp-session-id"]
+        session = response.headers.get("mcp-session-id")
+        if session:
+            with self._lock:
+                self.session_id = session
         if response.status_code in {408, 429, 502, 503, 504} or response.status_code >= 500:
             raise ToolError("service_unavailable", "service_unavailable", temporary=True)
         if response.status_code >= 400:
@@ -149,15 +161,33 @@ def _unwrap(message: dict[str, Any]) -> Any:
             temporary = False
         raise ToolError(text or code or "tool error", code or "invalid_arguments", temporary=temporary)
     if result.get("structuredContent") is not None:
-        return result["structuredContent"]
+        return _unwrap_world(result["structuredContent"])
     texts = [block.get("text", "") for block in result.get("content") or [] if isinstance(block, dict)]
     joined = "\n".join(texts).strip()
     if not joined:
         return {}
     try:
-        return json.loads(joined)
+        return _unwrap_world(json.loads(joined))
     except json.JSONDecodeError:
         return {"text": joined}
+
+
+def _unwrap_world(obj: Any) -> Any:
+    if isinstance(obj, str):
+        stripped = obj.strip()
+        if stripped[:1] in "{[":
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError:
+                return obj
+        else:
+            return obj
+    if not isinstance(obj, dict):
+        return obj
+    data = obj["data"] if obj.get("ok") is True and "data" in obj else obj
+    if isinstance(data, dict) and data.get("response") is not None and data.get("tool"):
+        return data["response"]
+    return data
 
 
 def _parse_body(content: bytes, content_type: str, request_id: object) -> dict:
