@@ -13,6 +13,8 @@
       --ask: #7a3b12;
       --line: #e6ddd0;
       --chip: #f0e4d4;
+      --know: #eef4ee;
+      --know-ink: #2a3b2e;
     }
     * { box-sizing: border-box; }
     body {
@@ -22,12 +24,9 @@
       font: 18px/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
     }
     main {
-      max-width: 46rem;
+      max-width: 48rem;
       margin: 0 auto;
       padding: 2rem 1.25rem 4rem;
-    }
-    header {
-      margin-bottom: 1.75rem;
     }
     header p {
       margin: 0;
@@ -36,145 +35,264 @@
       letter-spacing: 0.08em;
       text-transform: uppercase;
     }
-    h1 {
-      margin: 0.35rem 0 0;
-      font-size: 1.85rem;
-      font-weight: 700;
+    h1 { margin: 0.35rem 0 0.5rem; font-size: 1.85rem; }
+    .lead { color: var(--muted); margin: 0 0 1.25rem; }
+    nav {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0.85rem 1rem;
+      margin-bottom: 1.5rem;
     }
+    nav a { color: var(--ask); text-decoration: none; }
+    nav li { margin: 0.25rem 0; font-size: 0.95rem; }
     article {
       background: var(--card);
       border: 1px solid var(--line);
       border-radius: 16px;
       padding: 1.15rem 1.25rem 1.05rem;
-      margin: 1rem 0;
+      margin: 1.25rem 0;
       box-shadow: 0 8px 24px rgba(60, 40, 20, 0.06);
     }
-    .q {
-      display: flex;
-      gap: 0.85rem;
-      align-items: flex-start;
-      margin-bottom: 0.9rem;
-      padding-bottom: 0.85rem;
-      border-bottom: 1px solid var(--line);
-    }
+    .q { display: flex; gap: 0.85rem; align-items: flex-start; margin-bottom: 0.9rem; padding-bottom: 0.85rem; border-bottom: 1px solid var(--line); }
     .n {
-      flex: none;
-      width: 2rem;
-      height: 2rem;
-      border-radius: 999px;
-      background: var(--chip);
-      color: var(--ask);
-      font: 700 0.95rem/2rem ui-sans-serif, system-ui, sans-serif;
-      text-align: center;
+      flex: none; width: 2rem; height: 2rem; border-radius: 999px;
+      background: var(--chip); color: var(--ask);
+      font: 700 0.95rem/2rem ui-sans-serif, system-ui, sans-serif; text-align: center;
     }
-    .q p {
-      margin: 0;
-      color: var(--ask);
-      font-weight: 700;
-      font-size: 1.05rem;
+    .q p { margin: 0; color: var(--ask); font-weight: 700; font-size: 1.05rem; }
+    .label {
+      font: 700 0.72rem/1 ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+      margin: 0.6rem 0 0.35rem;
     }
-    ol {
-      margin: 0;
-      padding: 0 0 0 1.35rem;
+    ol { margin: 0; padding: 0 0 0 1.35rem; }
+    li { margin: 0.4rem 0; }
+    .know {
+      background: var(--know);
+      color: var(--know-ink);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+      margin-top: 0.9rem;
+      font-size: 0.98rem;
     }
-    li {
-      margin: 0.45rem 0;
-    }
+    .know p { margin: 0.4rem 0; }
     code {
-      font: 0.92em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      background: var(--chip);
-      padding: 0.05em 0.35em;
-      border-radius: 4px;
+      font: 0.88em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: var(--chip); padding: 0.05em 0.35em; border-radius: 4px;
     }
-    @media print {
-      body { background: #fff; }
-      article { box-shadow: none; break-inside: avoid; }
-    }
+    @media print { body { background: #fff; } article { box-shadow: none; break-inside: avoid; } }
   </style>
 </head>
 <body>
   <main>
     <header>
       <p>Parrot interview</p>
-      <h1>Short answers to read</h1>
+      <h1>Answers to read, plus notes</h1>
+      <p class="lead">The numbered list is what you say. The green box is only for you, so you can explain why.</p>
     </header>
 
-    <article>
-      <div class="q">
-        <span class="n">1</span>
+    <nav>
+      <ol>
+        <li><a href="#q1">Attempt 9 miss</a></li>
+        <li><a href="#q2">Response to JSON</a></li>
+        <li><a href="#q3">Conversation to running app</a></li>
+        <li><a href="#q4">Why a process per version</a></li>
+        <li><a href="#q5">One rule: question, answer, mold</a></li>
+        <li><a href="#q6">Run id to commit</a></li>
+        <li><a href="#q7">Main design choice</a></li>
+        <li><a href="#q8">One interview answer in the harness</a></li>
+        <li><a href="#q9">Allergen field (not models.py)</a></li>
+        <li><a href="#q10">Git identity</a></li>
+        <li><a href="#q11">Commit to issue</a></li>
+      </ol>
+    </nav>
+
+    <article id="q1">
+      <div class="q"><span class="n">1</span>
         <p>In your Larkspur Pantry attempt 9, what specific miss from the run stands out to you?</p>
       </div>
+      <p class="label">Say this</p>
       <ol>
         <li>The miss that stands out is live tickets almost never completed: 307 rejected, only 4 handled.</li>
         <li>We asked the team, but answers were saved as wrapped JSON, so skip, cutoffs, and the €20 rule never entered the mold.</li>
         <li>Discovery only counts if those numbers are written into <code>mold.json</code> and then used on the ticket.</li>
         <li>I would unwrap <code>data.reply</code> before extract, then rebuild, so the app actually has the rules.</li>
       </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>File: <code>deliveries/01a28fe4-31d1-7240-8fc6-13bd792d45d2.jsonl</code> (attempt 9). Count is 307 rejected, 4 handled. Sim Hours wraps person answers as <code>{ok: true, data: {reply: "..."}}</code>. Early runs stored that string. The extractor looks for euros and cutoffs in plain text, so it never saw Declan or Aoife’s numbers. Safety still scored high because the app often did nothing. The fix is <code>world_payload.py</code> unwrap, then <code>extract.py</code>, then a new mold.</p>
+      </div>
     </article>
 
-    <article>
-      <div class="q">
-        <span class="n">2</span>
+    <article id="q2">
+      <div class="q"><span class="n">2</span>
         <p>What steps did you take from getting that response to submitting the JSON?</p>
       </div>
+      <p class="label">Say this</p>
       <ol>
         <li>I saved each <code>ask_person</code> answer as <code>conversations/&lt;product&gt;/NNN.json</code>.</li>
         <li>I unwrapped Sim Hours <code>{ok, data.reply}</code> and ran the extractor on the reply text.</li>
         <li><code>build_mold</code> turned those numbers into rules with a conversation source, or marked DEFAULT.</li>
         <li>That <code>mold.json</code> is what implement copies into the app; I do not hand-write the product JSON.</li>
       </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>Code path: <code>discovery.py</code> writes the file and sets <code>source</code>. <code>pipeline.py</code> calls <code>extract_records</code> then <code>build_mold</code>. A rule with no source must have <code>default: true</code> and a <code>default_reason</code> or the mold is invalid. Implement only sees <code>templates/app_base</code> plus <code>mold.json</code>. You never paste JSON by hand.</p>
+      </div>
     </article>
 
-    <article>
-      <div class="q">
-        <span class="n">3</span>
+    <article id="q3">
+      <div class="q"><span class="n">3</span>
         <p>In your delivery harness, how does a client request move from conversation to a running app, and where is that flow implemented?</p>
       </div>
+      <p class="label">Say this</p>
       <ol>
         <li><code>submit_order</code> in <code>front_door.py</code> accepts the order, then <code>pipeline.py</code> runs discovery, mold, build, gate, and deploy.</li>
         <li><code>discovery.py</code> interviews the people and writes <code>conversations/</code>; <code>mold.py</code> turns answers into <code>mold.json</code>.</li>
         <li><code>stages.py</code> copies <code>templates/app_base</code> plus that mold into a product git repo; <code>checks-private/examiner.py</code> gates the release.</li>
         <li><code>deploy.py</code> starts that version as a process and flips routing, so <code>deliver</code> in <code>front_door.py</code> hits the live app.</li>
       </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>Order: view people → ask questions → extract parameters → analyse/plan/implement/evaluate → start practice process → gate → start live process → <code>flip</code> routing → <code>mark_build_complete</code>. Live tickets are <code>deliver</code>, not a model. The product process reads <code>MOLD_PATH</code>.</p>
+      </div>
     </article>
 
-    <article>
-      <div class="q">
-        <span class="n">4</span>
+    <article id="q4">
+      <div class="q"><span class="n">4</span>
         <p>You mentioned deploy.py starts a version as a process and keeps routing traffic — why did you choose that approach?</p>
       </div>
+      <p class="label">Say this</p>
       <ol>
         <li>So a change can go live without dropping tickets: 1.1.0 starts beside 1.0.0, then routing flips in one write.</li>
         <li>In-flight work stays on the old process, so those deliveries are still attributed to the version that accepted them.</li>
         <li>A new process also gets its own port, health check, and live vs practice token, so we do not mix those.</li>
         <li>Containers were not required this week; a local subprocess was enough to prove the switch in <code>deploy.py</code> and <code>tests/test_m8_bluegreen.py</code>.</li>
       </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p><code>flip</code> writes the route first, then waits only on the old version’s in-flight count. New requests already read the new route. Practice uses the factory token; live uses the app token. Each version has its own port and <code>/health</code>. That is blue-green without Docker.</p>
+      </div>
     </article>
 
-    <article>
-      <div class="q">
-        <span class="n">5</span>
+    <article id="q5">
+      <div class="q"><span class="n">5</span>
         <p>For one Larkspur rule, what interview question and answer led to it, and where did that rule land in the mold?</p>
       </div>
+      <p class="label">Say this (current repo)</p>
       <ol>
-        <li>I cannot name a sourced Larkspur rule: in <code>molds/larkspur-order-1.json</code> every <code>rules[].source</code> is null.</li>
-        <li>We asked Declan, “What are the meal swap rules, including cutoffs, limits, substitutions, and allergens?” and he said never swap into a meal with a declared allergen (<code>conversations/larkspur-order-1/040.json</code>).</li>
-        <li>That answer did not become a mold rule; the mold kept DEFAULT safety rules and still lists <code>approval_limit</code> as an open question.</li>
-        <li>The interview is in <code>conversations/</code>; the rule never landed in <code>mold.rules</code>.</li>
+        <li>We asked Declan, “What are the meal swap rules, including cutoffs, limits, substitutions, and allergens?”</li>
+        <li>He said never swap a meal into one that contains an allergen the subscription declares. That is <code>conversations/larkspur-order-1/040.json</code>.</li>
+        <li>It is rule <code>R-swap</code> in <code>molds/larkspur-order-1.json</code>, source path the same file.</li>
+        <li>The parameter is <code>allergen_swap_refuse: true</code>. DEFAULT rules still have <code>source: null</code>.</li>
       </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>On the first live run the mold copy had every <code>rules[].source</code> null, because answers were wrapped JSON. After rebuild from <code>conversations/</code>, sourced rules exist. If they have the old CLAIMS in mind, say: the miss was that 040 existed and the mold still had no sourced rule; we later rebuilt the mold from those files. Do not claim the live app used this on attempt 9 tickets.</p>
+      </div>
     </article>
 
-    <article>
-      <div class="q">
-        <span class="n">6</span>
+    <article id="q6">
+      <div class="q"><span class="n">6</span>
         <p>In your submitted harness, pick one pipeline run: what record or identifier connects that run to the product commit it produced?</p>
       </div>
+      <p class="label">Say this</p>
       <ol>
         <li>I pick Sim Hours run <code>01a28fe4-31d1-7240-8fc6-13bd792d45d2</code> for Larkspur.</li>
         <li>In <code>ledger/stages.jsonl</code> the evaluate row has that <code>run_id</code> and product commit <code>7d309592ec4036b534e06dcbda2d4fbf6e3f43ce</code> (<code>ISSUE-30</code>).</li>
         <li><code>git_home.py</code> writes the same ids into the commit message as <code>run:</code> and <code>issue:</code>.</li>
         <li>So the connector is <code>run_id</code> on the ledger row, matching <code>run:</code> on the product commit.</li>
       </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>Also in <code>RELEASES.md</code> for 1.1.0 at 20:18 UTC. Do not look for that SHA in the harness GitHub repo; it is a product-repo commit, listed in <code>ledger/product-commits.jsonl</code> and <code>ledger/stages.jsonl</code>.</p>
+      </div>
+    </article>
+
+    <article id="q7">
+      <div class="q"><span class="n">7</span>
+        <p>Looking at your GitHub harness, what was your main design choice for moving a request from conversation to a running app, and why?</p>
+      </div>
+      <p class="label">Say this</p>
+      <ol>
+        <li>I split it into a mold, then a versioned process, instead of answering each ticket with a model.</li>
+        <li>Discovery writes <code>conversations/</code> and <code>mold.py</code> turns answers into parameters; <code>stages.py</code> copies <code>templates/app_base</code> plus that mold into a git repo.</li>
+        <li><code>deploy.py</code> starts that version and flips routing so <code>deliver</code> hits the live process, and a change can sit beside the old one.</li>
+        <li>I did it that way so money and dates come from the mold, not from free text, and traffic does not stop during a change.</li>
+      </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>Week 2 does not score cost because there is no <code>model_gateway</code>. The design is still: classify text maybe, never let a model pick an amount. That sentence is in the mold <code>decisions</code> array. A general-purpose agent on each ticket would not give exactly-once or a versioned change-over.</p>
+      </div>
+    </article>
+
+    <article id="q8">
+      <div class="q"><span class="n">8</span>
+        <p>Can you pick one answer from a Larkspur interview and point me to where it appears in your harness?</p>
+      </div>
+      <p class="label">Say this</p>
+      <ol>
+        <li>Declan was asked, “What are the meal swap rules, including cutoffs, limits, substitutions, and allergens?”</li>
+        <li>He said never swap a meal into one that contains an allergen the subscription declares. That is <code>conversations/larkspur-order-1/040.json</code>.</li>
+        <li>That answer is rule <code>R-swap</code> in <code>molds/larkspur-order-1.json</code>, with <code>"source": "conversations/larkspur-order-1/040.json"</code>.</li>
+        <li>The parameter is <code>allergen_swap_refuse: true</code>. The DEFAULT safety rules are separate and have <code>"source": null</code>.</li>
+      </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>Same story as Q5. If they pick another: Aoife €300 approval is <code>conversations/larkspur-order-1/013.json</code> → rule <code>R-approval</code>, <code>approval_limit: "300.00"</code>, channel <code>#accounts</code>.</p>
+      </div>
+    </article>
+
+    <article id="q9">
+      <div class="q"><span class="n">9</span>
+        <p>For that allergen rule, what exact field or model parameter does it set in models.py?</p>
+      </div>
+      <p class="label">Say this</p>
+      <ol>
+        <li>There is no <code>models.py</code>. The field lives on the mold.</li>
+        <li>It sets <code>allergen_swap_refuse</code> to <code>true</code> in <code>molds/larkspur-order-1.json</code> under <code>parameters</code> and <code>parameter_sets.current</code>.</li>
+        <li>The same value is on rule <code>R-swap</code> in <code>rules[].parameters</code>.</li>
+        <li><code>extract.py</code> writes that field; <code>mold.py</code> maps it under the <code>swap</code> group.</li>
+      </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>Do not invent <code>models.py</code>. The policy kernel is <code>templates/app_base/engine.py</code> reading <code>mold.json</code>. The extractor match is the sentence with “allergen” in <code>extract.py</code> (<code>hit("swap", …, allergen_swap_refuse=True)</code>). The mold group is <code>_params_for["swap"]</code> = <code>swap_cutoff</code>, <code>allergen_swap_refuse</code>.</p>
+      </div>
+    </article>
+
+    <article id="q10">
+      <div class="q"><span class="n">10</span>
+        <p>In your harness, how does it choose the Git identity for a product repository when creating an issue?</p>
+      </div>
+      <p class="label">Say this</p>
+      <ol>
+        <li><code>git_home.py</code> does not use the laptop git user.</li>
+        <li>When it commits, it sets <code>GIT_AUTHOR_NAME</code> and <code>GIT_AUTHOR_EMAIL</code> in the process environment to <code>verified-delivery-harness</code> and <code>harness@verified-delivery.local</code>.</li>
+        <li>It does not run <code>git config</code>. Opening an issue is writing <code>issues/ISSUE-N.md</code>; the identity is on the commit that records that issue and the <code>run:</code> line.</li>
+        <li>That is tested in <code>tests/test_m5_stages.py</code>. Older SHAs in <code>ledger/product-commits.jsonl</code> still show the host user because those commits were not rewritten.</li>
+      </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p>Build scored 1 because the first commits were <code>Aderaw Molla</code>. Override env always, even if the machine has git config, so the harness identity wins. Optional env: <code>HARNESS_GIT_AUTHOR_NAME</code> / <code>HARNESS_GIT_AUTHOR_EMAIL</code> in <code>.env.example</code>.</p>
+      </div>
+    </article>
+
+    <article id="q11">
+      <div class="q"><span class="n">11</span>
+        <p>In ledger/productcommits.json, what would you follow from a release commit entry to find its issue?</p>
+      </div>
+      <p class="label">Say this</p>
+      <ol>
+        <li>The file is <code>ledger/product-commits.jsonl</code>, not <code>productcommits.json</code>.</li>
+        <li>Take the <code>commit</code> SHA on that row, for example <code>7d309592ec4036b534e06dcbda2d4fbf6e3f43ce</code>.</li>
+        <li>Look up the same SHA in <code>ledger/stages.jsonl</code>; that row has <code>"issue": "ISSUE-30"</code>.</li>
+        <li>Open <code>ledger/product-issues/larkspur-order-1/ISSUE-30.md</code>. The jsonl row itself has no issue field.</li>
+      </ol>
+      <div class="know">
+        <p class="label">If they ask why</p>
+        <p><code>product-commits.jsonl</code> is a git log dump: commit, time, author, subject. The join key is <code>commit</code>. <code>stages.jsonl</code> is the harness ledger and stores <code>issue</code> and <code>run_id</code>. The markdown issue is a copy so graders do not need the gitignored product repo under <code>data/work/products/</code>.</p>
+      </div>
     </article>
   </main>
 </body>
