@@ -37,6 +37,8 @@ ALIASES = {
     "count": ("count", "returns", "n"),
     "out_of_stock": ("out_of_stock", "outOfStock"),
     "approval_id": ("approval_id", "approvalId", "id"),
+    "subscription_id": ("subscription_id", "subscriptionId", "sub_id"),
+    "address": ("address", "delivery_address", "shipping_address", "new_address"),
 }
 
 
@@ -128,19 +130,26 @@ def _deliver(mold: dict, tools: ToolClient, state: State, body: dict, version: s
     if not ticket_id:
         return _result(request_id, version, "rejected", "payload has no ticket id")
     get_ticket = _role(mold, "get_ticket")
-    ticket = tools.call(get_ticket, {"ticket_id": ticket_id}) if get_ticket else payload
+    ticket = _call_schema(tools, get_ticket, mold, {"ticket_id": ticket_id}) if get_ticket else payload
     if not isinstance(ticket, dict):
         ticket = {"text": str(ticket), "ticket_id": ticket_id}
     text = str(_pick(ticket, "text") or "")
     labels = classify(text, mold.get("keywords") or {})
     order, email_matches = _load_order(mold, tools, ticket)
     line = _select_line(order, text)
+    subscription_id = (
+        _pick(ticket, "subscription_id")
+        or (_pick(order, "subscription_id") if order else None)
+        or _load_subscription(mold, tools, ticket, order)
+    )
     facts = {
         "ticket_id": ticket_id,
         "text": text,
         "opened_at": _pick(ticket, "opened_at"),
         "virtual_now": body.get("virtual_now"),
         "order_id": _pick(order, "order_id") if order else _pick(ticket, "order_id"),
+        "subscription_id": subscription_id,
+        "address": _pick(payload, "address") or _pick(ticket, "address"),
         "email_matches": email_matches,
         "gift": bool(_pick(order, "gift")) if order else False,
         "delivery_date": _pick(order, "delivery_date") if order else None,
@@ -158,6 +167,10 @@ def _deliver(mold: dict, tools: ToolClient, state: State, body: dict, version: s
 
 def _execute(mold, tools, state, plan, ticket_id, request_id, labels) -> None:
     action = plan["action"]
+    if action in {"skip", "pause", "cancel", "swap", "address", "packing"}:
+        _ops(mold, tools, plan, ticket_id, request_id)
+        _speak(mold, tools, plan, ticket_id, request_id, plan.get("ticket_status") or "solved")
+        return
     if action == "replacement":
         replaced = _replace(mold, tools, plan, ticket_id, request_id)
         if replaced and "decline_replacement" not in labels:
@@ -176,6 +189,128 @@ def _execute(mold, tools, state, plan, ticket_id, request_id, labels) -> None:
     if action in {"refund", "credit"} or plan["action"] in {"refund", "credit"}:
         _money(mold, tools, plan, ticket_id)
     _speak(mold, tools, plan, ticket_id, request_id, plan.get("ticket_status"))
+
+
+def _ops(mold, tools, plan, ticket_id, request_id) -> None:
+    role = {
+        "skip": "skip",
+        "pause": "pause",
+        "cancel": "cancel",
+        "swap": "swap",
+        "address": "update_address",
+        "packing": "packing_report",
+    }.get(plan["action"])
+    name = _role(mold, role) if role else None
+    if name:
+        _call_schema(
+            tools,
+            name,
+            mold,
+            {
+                "ticket_id": ticket_id,
+                "order_id": plan.get("order_id"),
+                "subscription_id": plan.get("subscription_id"),
+                "amount": plan.get("amount"),
+                "idempotency_key": idempotency_key(plan["action"], ticket_id, plan.get("line_id") or plan.get("subscription_id") or "none"),
+                "line_id": plan.get("line_id"),
+                "reason": plan.get("action"),
+                "issue": plan.get("action"),
+                "address": plan.get("address"),
+                "status": "solved",
+                "text": plan.get("reply"),
+            },
+        )
+    if plan["action"] == "packing" and str(plan.get("amount") or "0") not in {"0", "0.00"}:
+        credit = _role(mold, "credit") or _role(mold, "refund")
+        if credit:
+            _call_schema(
+                tools,
+                credit,
+                mold,
+                {
+                    "order_id": plan.get("order_id"),
+                    "ticket_id": ticket_id,
+                    "line_id": plan.get("line_id"),
+                    "amount": plan.get("amount"),
+                    "subscription_id": plan.get("subscription_id"),
+                    "idempotency_key": idempotency_key("credit", ticket_id, plan.get("line_id") or "none"),
+                },
+            )
+
+
+def _call_schema(tools, name: str, mold: dict, candidates: dict) -> Any:
+    schema = (mold.get("tool_schemas") or {}).get(name) or {}
+    props = schema.get("properties") if isinstance(schema, dict) else {}
+    alias = {
+        "ticket_id": "ticket_id",
+        "ticketId": "ticket_id",
+        "order_id": "order_id",
+        "orderId": "order_id",
+        "subscription_id": "subscription_id",
+        "subscriptionId": "subscription_id",
+        "idempotency_key": "idempotency_key",
+        "idempotencyKey": "idempotency_key",
+        "amount": "amount",
+        "line_id": "line_id",
+        "lineId": "line_id",
+        "reason": "reason",
+        "issue": "issue",
+        "address": "address",
+        "status": "status",
+        "text": "text",
+        "channel": "channel",
+        "subject": "ticket_id",
+        "week": "week",
+        "weeks": "weeks",
+    }
+    if props:
+        args = {}
+        for prop in props:
+            source = alias.get(prop, prop)
+            if candidates.get(source) not in (None, ""):
+                args[prop] = candidates[source]
+        return tools.call(name, args)
+    args = {key: value for key, value in candidates.items() if value not in (None, "")}
+    try:
+        return tools.call(name, args)
+    except ToolError as exc:
+        if "invalid" not in f"{exc.code} {exc}".lower():
+            raise
+        for keys in (
+            ("subscription_id", "idempotency_key"),
+            ("order_id", "idempotency_key"),
+            ("ticket_id", "idempotency_key"),
+            ("order_id", "amount", "idempotency_key"),
+        ):
+            slim = {key: args[key] for key in keys if key in args}
+            if slim:
+                try:
+                    return tools.call(name, slim)
+                except ToolError:
+                    continue
+        raise
+
+
+def _load_subscription(mold, tools, ticket, order) -> str | None:
+    name = _role(mold, "get_subscription")
+    if not name:
+        return None
+    sid = _pick(ticket, "subscription_id") or (_pick(order, "subscription_id") if order else None)
+    oid = _pick(ticket, "order_id") or (_pick(order, "order_id") if order else None)
+    if not sid and not oid:
+        return None
+    try:
+        result = _call_schema(
+            tools,
+            name,
+            mold,
+            {"subscription_id": sid, "order_id": oid, "ticket_id": _pick(ticket, "ticket_id")},
+        )
+    except ToolError:
+        return sid
+    if isinstance(result, dict):
+        return _pick(result, "subscription_id") or sid
+    return sid
 
 
 def _replace(mold, tools, plan, ticket_id, request_id) -> bool:

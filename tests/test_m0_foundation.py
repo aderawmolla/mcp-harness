@@ -119,3 +119,11 @@ def test_secret_scan_flags_a_long_key(tmp_path: Path) -> None:
     good = tmp_path / "ok.txt"
     good.write_text("whsec_dGVzdC1zZWNyZXQ=", encoding="utf-8")
     assert scan([good]) == []
+
+
+def test_public_repo_url_omits_local_paths() -> None:
+    from harness.pipeline import public_repo_url
+
+    assert public_repo_url("") is None
+    assert public_repo_url("/home/andrew/data/work/products/larkspur-order-1") is None
+    assert public_repo_url("https://github.com/org/product.git") == "https://github.com/org/product.git"

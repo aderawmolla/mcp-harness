@@ -7,16 +7,21 @@ from typing import Any
 
 from harness.config import Settings
 
+_HARNESS_NAMES: list[str] | None = None
+
 
 def registered_harnesses() -> list[str]:
-    names = ["template"]
-    if shutil.which("claude"):
-        names.append("claude")
-    if shutil.which("codex"):
-        names.append("codex")
-    names.append("model-api")
-    names.append("examiner")
-    return names
+    global _HARNESS_NAMES
+    if _HARNESS_NAMES is None:
+        names = ["template"]
+        if shutil.which("claude"):
+            names.append("claude")
+        if shutil.which("codex"):
+            names.append("codex")
+        names.append("model-api")
+        names.append("examiner")
+        _HARNESS_NAMES = names
+    return list(_HARNESS_NAMES)
 
 
 def registered_models(settings: Settings) -> list[str]:

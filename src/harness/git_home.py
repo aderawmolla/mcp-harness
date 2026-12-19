@@ -18,7 +18,7 @@ class GitHome:
 
     def ensure_repo(self, product_id: str, root: Path | None = None) -> Path:
         base = Path(root) if root is not None else self.settings.workdir
-        path = base / "products" / _safe(product_id)
+        path = (base / "products" / _safe(product_id)).resolve()
         path.mkdir(parents=True, exist_ok=True)
         if not (path / ".git").exists():
             self._git(path, ["init"])

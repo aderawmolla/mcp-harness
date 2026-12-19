@@ -39,23 +39,27 @@ class Deployer:
         command: list[str] | None = None,
     ) -> int:
         port = _free_port()
+        workdir = Path(workdir).resolve()
+        mold_path = (workdir / "mold.json").resolve()
+        if command is None and not mold_path.is_file():
+            raise RuntimeError(f"product mold is missing: {mold_path}")
         env = {
             "PATH": os.environ.get("PATH", ""),
             "HOME": os.environ.get("HOME", ""),
             "PORT": str(port),
-            "MOLD_PATH": str(workdir / "mold.json"),
+            "MOLD_PATH": str(mold_path),
             "WORLD_MCP_URL": world_url,
             "WORLD_TOKEN": token,
             "WEBHOOK_SECRET": webhook_secret,
             "APP_VERSION": version,
-            "APP_STATE": str(state_path),
+            "APP_STATE": str(Path(state_path).resolve()),
             "PYTHONPATH": str(workdir),
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         cmd = command or [sys.executable, "main.py"]
         proc = subprocess.Popen(
             cmd,
-            cwd=workdir,
+            cwd=str(workdir),
             env=env,
             start_new_session=True,
             stdout=subprocess.DEVNULL,
@@ -127,7 +131,7 @@ class Deployer:
                     "virtual_now": arguments.get("virtual_now"),
                     "payload": arguments.get("payload"),
                 },
-                timeout=30,
+                timeout=55,
             )
             body = response.json()
             body["served_by_version"] = version

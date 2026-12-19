@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 
 WAIT_S = 20
 REPLY_LIMIT = 64 * 1024
+FAST_TOOLS = {"describe", "order_status"}
+FAST_KINDS = {"health", "probe"}
 
 
 class RelayError(Exception):
@@ -38,6 +40,16 @@ class RelayClient:
         self.key = key
         self.session_id: str | None = None
         self._initialized = False
+        self._lock = threading.RLock()
+        # One TCP connection. A new TLS handshake per poll/ack/reply blows the 5s describe deadline.
+        self._http = httpx.Client(
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+        )
 
     @property
     def configured(self) -> bool:
@@ -58,7 +70,13 @@ class RelayClient:
         return None
 
     def ack(self, message_id: str) -> None:
-        self.call("endpoint_inbox_ack", {"message_id": message_id}, timeout=15)
+        try:
+            self.call("endpoint_inbox_ack", {"message_id": message_id}, timeout=8)
+        except RelayError as exc:
+            text = str(exc)
+            if "409" in text or "404" in text:
+                return
+            raise
 
     def reply(self, message_id: str, output: dict[str, Any] | None = None, error: dict[str, str] | None = None) -> None:
         arguments: dict[str, Any] = {"message_id": message_id}
@@ -71,7 +89,7 @@ class RelayClient:
             arguments["error"] = error
         else:
             raise RelayError("reply needs an output or an error")
-        self.call("endpoint_reply", arguments, timeout=15)
+        self.call("endpoint_reply", arguments, timeout=8)
 
     def call(self, name: str, arguments: dict[str, Any], *, timeout: float) -> Any:
         self._ensure(timeout)
@@ -101,42 +119,46 @@ class RelayClient:
     def _ensure(self, timeout: float) -> None:
         if self._initialized:
             return
-        self._post(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {},
-                    "clientInfo": {"name": "verified-delivery-harness", "version": "0.1.0"},
+        with self._lock:
+            if self._initialized:
+                return
+            self._post(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "verified-delivery-harness", "version": "0.1.0"},
+                    },
                 },
-            },
-            timeout=timeout,
-        )
-        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout, allow_empty=True)
-        self._initialized = True
+                timeout=timeout,
+            )
+            self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=timeout, allow_empty=True)
+            self._initialized = True
+            log.info("Sim Hours relay session ready url=%s", self.url)
 
     def _post(self, payload: dict[str, Any], *, timeout: float, allow_empty: bool = False) -> dict[str, Any]:
-        headers = {
-            "Authorization": f"Bearer {self.key}",
-            "Accept": "application/json, text/event-stream",
-            "Content-Type": "application/json",
-        }
-        if self.session_id:
-            headers["Mcp-Session-Id"] = self.session_id
+        headers: dict[str, str] = {}
+        with self._lock:
+            if self.session_id:
+                headers["Mcp-Session-Id"] = self.session_id
         try:
-            response = httpx.post(self.url, json=payload, headers=headers, timeout=timeout)
+            response = self._http.post(self.url, json=payload, headers=headers, timeout=timeout)
         except httpx.HTTPError as exc:
             raise RelayError("relay request failed") from exc
         session = response.headers.get("mcp-session-id")
         if session:
-            self.session_id = session
+            with self._lock:
+                self.session_id = session
         if response.status_code == 202 and allow_empty:
             return {}
         if response.status_code >= 400:
-            if response.status_code in {401, 403, 404, 409}:
-                self._initialized = False
+            if response.status_code in {401, 403}:
+                with self._lock:
+                    self._initialized = False
+                    self.session_id = None
             raise RelayError(f"relay http {response.status_code}")
         if not response.content:
             if allow_empty:
@@ -175,7 +197,7 @@ class RelayWorker:
         self.thread.start()
 
     def run(self) -> None:
-        self._finish_pending()
+        threading.Thread(target=self._finish_pending, daemon=True, name="relay-pending").start()
         while not self.stop.is_set():
             try:
                 item = self.client.inbox_next(WAIT_S)
@@ -185,7 +207,21 @@ class RelayWorker:
                 continue
             if not item:
                 continue
-            self.handle(item)
+            args = item.get("args") if isinstance(item.get("args"), dict) else {}
+            log.info(
+                "Sim Hours inbox kind=%s tool=%s run_id=%s order_id=%s message_id=%s",
+                item.get("kind"),
+                item.get("tool"),
+                item.get("run_id") or args.get("run_id"),
+                args.get("order_id") or item.get("order_id"),
+                item.get("message_id"),
+            )
+            kind = str(item.get("kind") or "")
+            tool = str(item.get("tool") or "")
+            if kind in FAST_KINDS or tool in FAST_TOOLS:
+                self.handle(item)
+            else:
+                threading.Thread(target=self.handle, args=(item,), daemon=True, name="relay-slow").start()
 
     def handle(self, item: dict[str, Any]) -> dict[str, Any]:
         message_id = str(item.get("message_id") or "")
@@ -197,6 +233,7 @@ class RelayWorker:
             self._reply_safely(message_id, cached)
             return cached
         self.store.save_relay_item(message_id, item)
+        started = time.monotonic()
         try:
             self.client.ack(message_id)
         except Exception:
@@ -218,6 +255,13 @@ class RelayWorker:
                 reply = {"error": {"code": "internal", "message": str(exc)[:500]}}
         self.store.save_relay_reply(message_id, reply)
         self._reply_safely(message_id, reply)
+        log.info(
+            "relay replied tool=%s kind=%s ms=%.0f message_id=%s",
+            item.get("tool"),
+            item.get("kind"),
+            (time.monotonic() - started) * 1000,
+            message_id,
+        )
         return reply
 
     def dispatch(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -237,6 +281,8 @@ class RelayWorker:
         extra = item.get("delivery")
         if tool == "deliver" and isinstance(extra, dict):
             args = {**extra, **args}
+        if not args.get("order_id") and item.get("order_id"):
+            args = {**args, "order_id": item["order_id"]}
         run_id = _first(item, args, "run_id", "runId")
         if tool == "submit_order" and run_id and args.get("run_id") != run_id:
             args = {**args, "run_id": run_id}
@@ -257,6 +303,7 @@ class RelayWorker:
             output = self.door.submit_order(args)
         elif tool == "order_status":
             output = self.door.order_status(args)
+            log.info("order_status order_id=%s state=%s", args.get("order_id"), output.get("state"))
         elif tool == "deliver":
             output = dump_deliver_output(self.door.deliver(args))
             log.info("deliver reply keys=%s status=%s version=%s", list(output), output.get("status"), output.get("served_by_version"))

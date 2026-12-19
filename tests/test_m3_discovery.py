@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from harness.config import Settings
-from harness.discovery import Interviewer
+from harness.discovery import Interviewer, people_from_view
 from harness.store import Store
 from harness.world import WorldClient
 
@@ -101,3 +101,14 @@ def test_initial_interview_leaves_spares_and_saves_files(tmp_path: Path) -> None
         assert store.questions_used("prod-1") <= settings.ask_budget
     finally:
         server.shutdown()
+
+
+def test_people_from_view_accepts_common_shapes() -> None:
+    assert people_from_view({"people": PEOPLE}) == PEOPLE
+    staff = people_from_view({"staff": [{"persona_id": "rosa", "name": "Rosa", "role": "operations"}]})
+    assert staff[0]["id"] == "rosa"
+    nested = people_from_view({"data": {"personas": {"ivy": {"name": "Ivy", "role": "support"}}}})
+    assert nested[0]["id"] == "ivy"
+    named = people_from_view({"brief": "Talk to Maya (kitchen) and Priya (accounts)."})
+    assert {person["id"] for person in named} == {"maya", "priya"}
+    assert people_from_view({"brief": "no one listed"}) == []

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
+import threading
 import time
 from typing import Any, Callable
 
 import httpx
 
 from harness.mcp_body import parse_mcp_body
+
+log = logging.getLogger(__name__)
 
 TEMPORARY = {"timeout", "service_unavailable", "rate_limited"}
 PERMANENT = {"not_found", "exceeds_paid", "forbidden", "invalid_arguments", "invalid arguments"}
@@ -62,6 +66,15 @@ class WorldClient:
         self.session_id: str | None = None
         self._initialized = False
         self.attempts_made = 0
+        self._lock = threading.RLock()
+        self._http = httpx.Client(
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
+        )
 
     def call(
         self,
@@ -126,6 +139,8 @@ class WorldClient:
         while True:
             attempt += 1
             self.attempts_made += 1
+            if method != "initialize":
+                self._ensure_initialized(deadline)
             timeout = self._timeout(deadline)
             try:
                 message = self._post(payload, timeout=timeout, allow_empty=False)
@@ -133,6 +148,7 @@ class WorldClient:
                     return _unwrap_tool(message)
                 return message.get("result")
             except TemporaryError:
+                self._drop_session()
                 if attempt >= self.max_attempts:
                     raise
                 self._backoff(attempt, deadline)
@@ -155,17 +171,24 @@ class WorldClient:
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
         }
-        if self.session_id:
-            headers["Mcp-Session-Id"] = self.session_id
+        with self._lock:
+            if self.session_id:
+                headers["Mcp-Session-Id"] = self.session_id
+        method = payload.get("method")
+        tool = ((payload.get("params") or {}).get("name") if isinstance(payload.get("params"), dict) else None)
         try:
-            response = httpx.post(self.url, json=payload, headers=headers, timeout=timeout)
+            response = self._http.post(self.url, json=payload, headers=headers, timeout=timeout)
         except httpx.TimeoutException as exc:
+            log.warning("world mcp timeout url=%s method=%s tool=%s", self.url, method, tool)
             raise TemporaryError("timeout", "timeout") from exc
         except httpx.TransportError as exc:
+            log.warning("world mcp transport failed url=%s method=%s tool=%s: %s", self.url, method, tool, exc)
             raise TemporaryError("service_unavailable", "service_unavailable") from exc
+        log.info("world mcp %s tool=%s status=%s url=%s", method, tool or "-", response.status_code, self.url)
         session = response.headers.get("mcp-session-id")
         if session:
-            self.session_id = session
+            with self._lock:
+                self.session_id = session
         if response.status_code in {429, 408, 502, 503, 504}:
             raise TemporaryError("service_unavailable", "service_unavailable")
         if response.status_code >= 500:
@@ -191,6 +214,11 @@ class WorldClient:
             text = error.get("message", "") if isinstance(error, dict) else str(error)
             _raise_classified(text, "")
         return message if isinstance(message, dict) else {"result": message}
+
+    def _drop_session(self) -> None:
+        with self._lock:
+            self._initialized = False
+            self.session_id = None
 
 
 def _unwrap_tool(message: dict[str, Any]) -> Any:

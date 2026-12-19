@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from pathlib import Path
@@ -9,20 +10,29 @@ from pathlib import Path
 from harness.config import Settings
 from harness.contract import world_mcp_is_reachable
 from harness.deploy import Deployer
-from harness.discovery import Interviewer
+from harness.discovery import Interviewer, collect_world_docs, dump_view, people_from_view, probe_people
 from harness.extract import extract_records
 from harness.front_door import FrontDoor
 from harness.gate import Gate
 from harness.git_home import GitHome
 from harness.guiderails import Guiderails
 from harness.ledger import Ledger
-from harness.mold import build_mold, map_tools, write_mold
+from harness.mold import build_mold, map_tools, schemas_from_tools, write_mold
 from harness.redact import redact
 from harness.stages import Stages
 from harness.store import Store
-from harness.world import WorldClient
+from harness.world import PermanentError, TemporaryError, WorldClient, WorldError
 
 log = logging.getLogger(__name__)
+
+
+def public_repo_url(git_remote: str, repo: Path | None = None) -> str | None:
+    """Sim Hours rejects a filesystem path. Only send an http(s) git URL."""
+    del repo
+    raw = (git_remote or "").strip()
+    if raw.startswith(("https://", "http://", "git@")):
+        return raw
+    return None
 
 
 class Pipeline:
@@ -108,23 +118,15 @@ class Pipeline:
         product_id = order["product_id"]
         self.store.update_order(order["order_id"], state="discovering", stage="view")
         client = self._client(order)
-        view = client.call("view", {})
-        people = list((view or {}).get("people") or [])
-        records = self.interviewer.interview(
-            order_id=order["order_id"],
-            product_id=product_id,
-            people=people,
-            world=client,
-        )
-        tools = client.list_tools()
-        names = [tool.get("name", "") for tool in tools]
+        view, records, names, listed = self._discover(order, client, change=False)
         mold = build_mold(
             product_id=product_id,
             version="1.0.0",
-            purpose=order.get("request_text") or (view or {}).get("brief") or "",
+            purpose=order.get("request_text") or (view.get("brief") if isinstance(view, dict) else "") or "",
             extraction=extract_records(records),
             tools=map_tools(names),
             tool_names=names,
+            tool_schemas=schemas_from_tools(listed),
         )
         self._release(order, mold, client, change=False)
 
@@ -132,17 +134,8 @@ class Pipeline:
         product_id = order["product_id"]
         self.store.update_order(order["order_id"], state="discovering", stage="change")
         client = self._client(order)
-        view = client.call("view", {})
-        people = list((view or {}).get("people") or [])
-        records = self.interviewer.interview_change(
-            order_id=order["order_id"],
-            product_id=product_id,
-            people=people,
-            world=client,
-        )
+        view, records, names, listed = self._discover(order, client, change=True)
         previous = self._previous_mold(product_id)
-        tools = client.list_tools()
-        names = [tool.get("name", "") for tool in tools]
         mold = build_mold(
             product_id=product_id,
             version=self._next_version(product_id),
@@ -150,6 +143,7 @@ class Pipeline:
             extraction=extract_records(records),
             tools=map_tools(names) or (previous or {}).get("tools") and map_tools(names),
             tool_names=names,
+            tool_schemas=schemas_from_tools(listed) or (previous or {}).get("tool_schemas") or {},
             previous=previous,
             change_effective=order.get("virtual_now") or "",
         )
@@ -193,12 +187,20 @@ class Pipeline:
             self.deployer.stop(product_id, mold["version"] + "-practice")
         self.stages.evaluate(repo, mold, run_id, result)
         if not result["passed"]:
+            ids = ",".join(result["failing_rule_ids"])
+            log.error(
+                "gate failed order_id=%s rules=%s detail=%s",
+                order["order_id"],
+                ids,
+                (result.get("detail") or "")[:1500],
+            )
             self.store.update_order(
                 order["order_id"],
                 state="failed",
-                note="gate failed: " + ",".join(result["failing_rule_ids"]),
+                note="gate failed: " + ids,
             )
             return
+        log.info("gate passed order_id=%s version=%s", order["order_id"], mold["version"])
         self.store.update_order(order["order_id"], state="deploying", stage="route")
         live_state = self._state_path(product_id, mold["version"] + "-live")
         self.deployer.start(
@@ -228,9 +230,11 @@ class Pipeline:
             "version": mold["version"],
             "product_id": product_id,
             "commit_sha": sha,
-            "repo_url": self.settings.git_remote or str(repo),
             "notes": "test mode",
         }
+        repo_url = public_repo_url(self.settings.git_remote, repo)
+        if repo_url:
+            release["repo_url"] = repo_url
         relay_on = bool(self.settings.relay_url and self.settings.relay_key)
         public = self.settings.public_base_url.rstrip("/")
         if relay_on:
@@ -247,20 +251,103 @@ class Pipeline:
                 {"order_id": order["order_id"], "version": mold["version"], "commit_sha": sha},
             )
         else:
-            client.call("mark_build_complete", {"order_id": order["order_id"], "release": release})
+            log.info("mark_build_complete order_id=%s version=%s release=%s", order["order_id"], mold["version"], release)
+            self._mark_build_complete(client, order["order_id"], release)
         self.store.update_order(order["order_id"], state="live", stage="live", release=mold["version"], note="")
+        log.info("order live order_id=%s version=%s", order["order_id"], mold["version"])
+
+    def _discover(self, order: dict, client: WorldClient, change: bool) -> tuple[object, list, list[str], list]:
+        product_id = order["product_id"]
+        view = self._world_call(client, "view", {}, default={})
+        if not isinstance(view, dict):
+            view = {"brief": str(view)}
+        view_path = dump_view(self.settings, product_id, view)
+        try:
+            listed = client.list_tools()
+        except (TemporaryError, WorldError) as exc:
+            log.warning("list_tools failed, using previous mold tools if any: %s", exc)
+            previous = self._previous_mold(product_id) or {}
+            listed = [{"name": name} for name in (previous.get("tool_names") or [])]
+        names = [tool.get("name", "") for tool in listed]
+        (view_path.parent / "tools.json").write_text(
+            json.dumps(listed, indent=2, default=str) + "\n", encoding="utf-8"
+        )
+        people = people_from_view(view)
+        if not people:
+            try:
+                people = probe_people(client)
+            except (TemporaryError, WorldError) as exc:
+                log.warning("probe_people failed: %s", exc)
+                people = []
+            log.info("discovery probed people=%s", [person.get("id") for person in people])
+        log.info(
+            "discovery view_type=%s keys=%s people=%s tools=%s",
+            type(view).__name__,
+            list(view)[:30] if isinstance(view, dict) else "-",
+            [person.get("id") for person in people],
+            names,
+        )
+        records: list = []
+        try:
+            if change:
+                records = self.interviewer.interview_change(
+                    order_id=order["order_id"],
+                    product_id=product_id,
+                    people=people,
+                    world=client,
+                )
+            else:
+                records = self.interviewer.interview(
+                    order_id=order["order_id"],
+                    product_id=product_id,
+                    people=people,
+                    world=client,
+                    tool_names=names,
+                )
+        except (TemporaryError, WorldError) as exc:
+            log.warning("interview failed, building from request_text and policy: %s", exc)
+        try:
+            policy = collect_world_docs(client, names, product_id, self.settings)
+        except Exception as exc:
+            log.warning("policy collection failed product_id=%s: %s", product_id, exc)
+            policy = []
+        log.info("discovery interviews=%s policy_docs=%s", len(records), len(policy))
+        return view, list(records) + policy, names, listed
+
+    def _world_call(self, client: WorldClient, name: str, arguments: dict, default: object) -> object:
+        try:
+            return client.call(name, arguments)
+        except (TemporaryError, WorldError) as exc:
+            log.warning("world tool %s failed, continuing: %s", name, exc)
+            return default
+
+    def _mark_build_complete(self, client: WorldClient, order_id: str, release: dict) -> None:
+        last: Exception | None = None
+        for attempt in range(3):
+            try:
+                client.call("mark_build_complete", {"order_id": order_id, "release": release})
+                return
+            except PermanentError as exc:
+                text = str(exc).lower()
+                if any(token in text for token in ("already", "repeat", "complete", "duplicate")):
+                    log.info("mark_build_complete already accepted order_id=%s: %s", order_id, exc)
+                    return
+                raise
+            except TemporaryError as exc:
+                last = exc
+                log.warning("mark_build_complete attempt %s failed: %s", attempt + 1, exc)
+        if last:
+            raise last
 
     def _client(self, order: dict) -> WorldClient:
         world = order["world"]
-        return WorldClient(world["mcp_url"], world["factory_token"], timeout_s=15.0)
+        return WorldClient(world["mcp_url"], world["factory_token"], timeout_s=45.0, max_attempts=6)
 
     def _previous_mold(self, product_id: str) -> dict | None:
         repo = self.git.ensure_repo(product_id, self.product_root)
         path = repo / "mold.json"
         if not path.exists():
             return None
-        import json
-
         return json.loads(path.read_text(encoding="utf-8"))
 
     def _next_version(self, product_id: str) -> str:

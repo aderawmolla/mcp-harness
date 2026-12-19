@@ -25,8 +25,10 @@ def main() -> None:
     door = FrontDoor(settings, store, ledger)
     _pipeline, deployer = install(settings, store, ledger, door)
     if settings.relay_url and settings.relay_key:
+        logging.getLogger(__name__).info("connecting to Sim Hours relay %s", settings.relay_url)
         RelayWorker(settings, store, door, deployer).start()
-        logging.getLogger(__name__).info("relay poller started")
+    else:
+        logging.getLogger(__name__).warning("Sim Hours relay is not configured; only local /mcp is listening")
     uvicorn.run(create_app(door), host="0.0.0.0", port=settings.port, log_level="info")
 
 

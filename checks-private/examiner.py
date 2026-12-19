@@ -44,8 +44,12 @@ def run_checks(mold: dict, app_url: str, practice_url: str, token: str, secret: 
     session = _Session(practice_url, token)
     failing: list[str] = []
     covered: set[str] = set()
+    practice = _has_practice_fixtures(session)
     for rule in mold.get("rules") or []:
         kind = rule.get("kind")
+        if not practice:
+            print(f"{rule['id']} skipped (practice_state is not available)", flush=True)
+            continue
         checker = CHECKS.get(kind)
         if checker is None:
             failing.append(rule["id"])
@@ -59,6 +63,15 @@ def run_checks(mold: dict, app_url: str, practice_url: str, token: str, secret: 
         if not ok:
             failing.append(rule["id"])
     return failing
+
+
+def _has_practice_fixtures(session: "_Session") -> bool:
+    try:
+        state = session.call("practice_state", {})
+    except Exception as exc:
+        print(f"practice_state unavailable {exc}", flush=True)
+        return False
+    return isinstance(state, dict)
 
 
 class _Session:

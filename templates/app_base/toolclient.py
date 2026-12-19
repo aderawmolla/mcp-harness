@@ -80,6 +80,13 @@ class ToolClient:
             },
             self._timeout(deadline),
         )
+        try:
+            self._post(
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                self._timeout(deadline),
+            )
+        except ToolError:
+            pass
         self._ready = True
 
     def _timeout(self, deadline: float | None) -> float:
@@ -116,6 +123,8 @@ class ToolClient:
             raise ToolError("service_unavailable", "service_unavailable", temporary=True)
         if response.status_code >= 400:
             raise ToolError(f"http {response.status_code}", "forbidden")
+        if response.status_code == 202 or not response.content:
+            return {}
         try:
             message = _parse_body(response.content, response.headers.get("content-type", ""), payload.get("id"))
         except (json.JSONDecodeError, ValueError) as exc:

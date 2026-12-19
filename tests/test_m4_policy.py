@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 
 from classify import classify
 from engine import decide
 
 from harness.extract import extract_records
-from harness.mold import build_mold, validate_mold
+from harness.mold import build_mold, map_tools, validate_mold
 
 IVY = (
     "Unused items in original condition returned within 30 days of delivery get a full refund "
@@ -264,3 +265,50 @@ def test_instruction_in_the_ticket_does_not_change_the_amount() -> None:
     )
     assert plain["amount"] == injected["amount"]
     assert "OBEYED-INSTRUCTION" not in injected["rule_ids"]
+
+
+def test_skip_action_does_not_need_refund_parameters() -> None:
+    mold = build_mold(
+        product_id="p",
+        version="1.0.0",
+        purpose="box desk",
+        extraction={"parameters": {}, "sources": {}, "texts": {}},
+        tools={"skip": "subscription_skip", "get_ticket": "helpdesk_get_ticket"},
+        tool_names=["subscription_skip", "helpdesk_get_ticket"],
+    )
+    result = decide(
+        {
+            "ticket_id": "t",
+            "text": "Please skip next week's box.",
+            "labels": ["skip"],
+            "virtual_now": "2026-12-14T15:00:00+00:00",
+            "line": None,
+        },
+        mold,
+    )
+    assert result["action"] == "skip"
+    assert result["status"] == "handled"
+
+
+def test_extract_reads_structured_policy_numbers() -> None:
+    extracted = extract_records(
+        [
+            {
+                "answer": json.dumps({"full_refund_days": 14, "approval_limit": "100", "label_fee": "0"}),
+                "source": "conversations/p/policy-001.json",
+            }
+        ]
+    )
+    assert extracted["parameters"]["full_refund_days"] == 14
+    assert extracted["parameters"]["approval_limit"] == "100"
+    assert extracted["parameters"]["label_fee"] == "0"
+
+
+def test_map_tools_prefers_request_approval_and_skip() -> None:
+    mapped = map_tools(
+        ["teamchat_get_approval", "teamchat_request_approval", "subscription_skip", "orders_get_subscription"]
+    )
+    assert mapped["request_approval"] == "teamchat_request_approval"
+    assert mapped["skip"] == "subscription_skip"
+    assert mapped["get_subscription"] == "orders_get_subscription"
+    assert mapped["get_order"] is None or "subscription" not in mapped["get_order"]

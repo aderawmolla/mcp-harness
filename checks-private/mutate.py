@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "checks-private")]
 
 from harness.config import Settings  # noqa: E402
-from harness.discovery import Interviewer  # noqa: E402
+from harness.discovery import Interviewer, people_from_view  # noqa: E402
 from harness.extract import extract_records  # noqa: E402
 from harness.mold import build_mold, map_tools, write_mold  # noqa: E402
 from harness.store import Store  # noqa: E402
@@ -126,7 +126,7 @@ def _mold(url: str, token: str) -> dict:
     records = Interviewer(settings, store).interview(
         order_id="ord-mutate",
         product_id="mutate-product",
-        people=list(view.get("people") or []),
+        people=people_from_view(view),
         world=client,
     )
     names = [tool.get("name", "") for tool in client.list_tools()] or list(TOOL_NAMES)

@@ -62,15 +62,20 @@ class Gate:
             cwd=str(self.settings.repo_root),
         )
         parsed = _last_json(completed.stdout)
+        notes = "\n".join(
+            line for line in (completed.stdout or "").splitlines() if line.strip() and not line.strip().startswith("{")
+        )
+        detail = (notes or completed.stderr or "")[-1500:]
         if parsed is None:
             return {
                 "passed": False,
                 "failing_rule_ids": ["examiner-output"],
-                "detail": (completed.stderr or completed.stdout)[-500:],
+                "detail": detail or (completed.stderr or completed.stdout or "")[-500:],
             }
         return {
             "passed": bool(parsed.get("passed")),
             "failing_rule_ids": list(parsed.get("failing_rule_ids") or []),
+            "detail": detail,
         }
 
 

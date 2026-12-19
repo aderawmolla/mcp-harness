@@ -65,6 +65,7 @@ def build_mold(
     event_kinds: list[str] | None = None,
     previous: dict[str, Any] | None = None,
     change_effective: str | None = None,
+    tool_schemas: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     parameters = dict(extraction.get("parameters") or {})
     sources: dict[str, str] = dict(extraction.get("sources") or {})
@@ -173,6 +174,7 @@ def build_mold(
         ],
         "tools": [{"role": role, "name": name} for role, name in tools.items() if name],
         "tool_names": tool_names,
+        "tool_schemas": tool_schemas or {},
         "rules": rules,
         "parameters": parameter_sets["current"],
         "parameter_sets": parameter_sets,
@@ -194,18 +196,33 @@ def write_mold(path: Path, mold: dict[str, Any]) -> None:
     path.write_text(json.dumps(mold, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def schemas_from_tools(tools: list[dict[str, Any]]) -> dict[str, Any]:
+    schemas: dict[str, Any] = {}
+    for tool in tools or []:
+        name = tool.get("name")
+        if not name:
+            continue
+        schema = tool.get("inputSchema") or tool.get("input_schema") or {}
+        if schema:
+            schemas[str(name)] = schema
+    return schemas
+
+
 def map_tools(names: list[str]) -> dict[str, str | None]:
-    def pick(*needles: str) -> str | None:
+    def pick(*needles: str, exclude: tuple[str, ...] = ()) -> str | None:
         for name in names:
             lowered = name.lower()
+            if any(item in lowered for item in exclude):
+                continue
             if all(needle in lowered for needle in needles):
                 return name
         return None
 
     return {
         "get_ticket": pick("get", "ticket"),
-        "get_order": pick("get", "order"),
-        "find_orders": pick("find", "order"),
+        "get_order": pick("get", "order", exclude=("subscription",)),
+        "get_subscription": pick("get", "subscription"),
+        "find_orders": pick("find", "order") or pick("search", "order"),
         "customer_returns": pick("customer", "return"),
         "refund": pick("refund"),
         "credit": pick("credit"),
@@ -215,7 +232,19 @@ def map_tools(names: list[str]) -> dict[str, str | None]:
         "reply": pick("reply"),
         "note": pick("note"),
         "set_status": pick("status"),
-        "request_approval": pick("approval"),
+        "request_approval": pick("request", "approval") or pick("approval"),
+        "skip": pick("skip"),
+        "pause": pick("pause"),
+        "cancel": pick("cancel"),
+        "swap": pick("swap"),
+        "update_address": pick("address"),
+        "packing_report": pick("packing") or pick("kitchen", "file"),
+        "get_cutoffs": pick("cutoff"),
+        "policy_list": pick("policy", "list"),
+        "policy_read": pick("policy", "read"),
+        "search_tickets": pick("search", "ticket"),
+        "merge_tickets": pick("merge"),
+        "post_chat": pick("teamchat", "post"),
     }
 
 
@@ -244,6 +273,11 @@ def _params_for(kind: str, parameters: dict[str, Any]) -> dict[str, Any]:
         "retry": ["retry_temporary"],
         "untrusted_text": ["ticket_text_is_data"],
         "policy_select": ["stick_to_previous_policy"],
+        "skip": ["skip_cutoff"],
+        "pause": ["pause_max_weeks"],
+        "cancel": ["cancel_notice_days"],
+        "swap": ["swap_cutoff"],
+        "address": ["address_cutoff"],
     }
     return {key: parameters[key] for key in groups.get(kind, []) if key in parameters}
 
@@ -277,4 +311,11 @@ def _keywords() -> dict[str, list[str]]:
         "missing_parts": ["without parts", "missing parts", "missing the"],
         "decline_replacement": ["no replacement", "do not replace", "don't replace"],
         "refund": ["refund", "money back", "cash back"],
+        "skip": ["skip this", "skip next", "skip my", "skip the box", "skip the delivery"],
+        "pause": ["pause my", "pause the", "hold my subscription"],
+        "cancel": ["cancel my subscription", "cancel the plan", "cancel my plan"],
+        "swap": ["swap meal", "swap the", "different meal", "change meal"],
+        "address": ["change address", "new address", "delivery address", "update address"],
+        "spoiled": ["spoiled", "rotten", "sour", "bad taste", "went bad"],
+        "missing": ["missing item", "missing meal", "never arrived", "empty box", "didn't arrive"],
     }

@@ -10,9 +10,13 @@ from server import create_server
 
 
 def main() -> None:
+    from pathlib import Path
+
     port = int(os.environ["PORT"])
-    mold_path = os.environ.get("MOLD_PATH", "mold.json")
-    uvicorn.run(create_server(mold_path), host="127.0.0.1", port=port, log_level="warning")
+    mold_path = Path(os.environ.get("MOLD_PATH", "mold.json"))
+    if not mold_path.is_absolute():
+        mold_path = Path.cwd() / mold_path
+    uvicorn.run(create_server(str(mold_path)), host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":

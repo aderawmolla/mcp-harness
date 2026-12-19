@@ -116,6 +116,25 @@ def test_relay_describe_is_acked_and_answered(tmp_path: Path) -> None:
         server.shutdown()
 
 
+def test_relay_health_describe_returns_contract_fields(tmp_path: Path) -> None:
+    server = _RelayServer()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/mcp"
+        server.item = {"message_id": "h1", "kind": "health", "tool": "describe", "args": {}}
+        worker, _door = _worker(tmp_path, url)
+        item = worker.client.inbox_next(0)
+        assert item is not None
+        reply = worker.handle(item)
+        output = reply["output"]
+        assert output["contract_version"] == "1"
+        assert output["name"]
+        assert output["version"]
+    finally:
+        server.shutdown()
+
+
 def test_world_client_reads_an_sse_tool_result() -> None:
     server = _RelayServer()
     server.sse = True

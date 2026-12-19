@@ -7,8 +7,34 @@ matches nothing is left as an open question. No client name is special-cased.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
+
+KNOWN_PARAMS = {
+    "full_refund_days",
+    "window_inclusive",
+    "approval_limit",
+    "approval_op",
+    "approval_channel",
+    "label_fee",
+    "credit_start_day",
+    "credit_end_day",
+    "closed_after_day",
+    "defect_years",
+    "parts_deduction_pct",
+    "credit_bonus_pct",
+    "gift_credit_only",
+    "rounding",
+    "reply_signoff",
+    "identity_required",
+    "cap_at_paid",
+    "skip_cutoff",
+    "pause_max_weeks",
+    "cancel_notice_days",
+    "swap_cutoff",
+    "address_cutoff",
+}
 
 MONTHS = {
     "january": 1,
@@ -39,12 +65,15 @@ def extract_records(records: list[dict[str, Any]]) -> dict[str, Any]:
     for record in records:
         text = str(record.get("answer") or "")
         source = str(record.get("source") or "")
-        low = text.lower()
         if not text.strip():
             continue
+        parsed = _maybe_json(text)
+        if parsed is not None:
+            _absorb(parsed, parameters)
+        low = text.lower()
 
         limit = re.search(r"above \$(\d+(?:\.\d+)?)", text, re.I)
-        if limit and re.search(r"exactly does not", text, re.I):
+        if limit:
             hit("approval", text, source, approval_limit=limit.group(1), approval_op="gt")
         drop = re.search(r"drops from \$(\d+(?:\.\d+)?) to \$(\d+(?:\.\d+)?)", text, re.I)
         if drop:
@@ -62,7 +91,9 @@ def extract_records(records: list[dict[str, Any]]) -> dict[str, Any]:
             sources.setdefault("approval", source)
             texts.setdefault("approval", " ".join(text.split()))
 
-        fee = re.search(r"\$(\d+(?:\.\d+)?) label fee", text, re.I)
+        fee = re.search(r"\$(\d+(?:\.\d+)?) label fee", text, re.I) or re.search(
+            r"label fee of \$(\d+(?:\.\d+)?)", text, re.I
+        )
         if fee:
             hit("label_fee", text, source, label_fee=fee.group(1))
         if "shipping fee is refunded" in low:
@@ -161,8 +192,37 @@ def extract_records(records: list[dict[str, Any]]) -> dict[str, Any]:
             parameters["stick_to_previous_policy"] = True
             sources["policy_select"] = source
             texts["policy_select"] = " ".join(text.split())
+        if "skip" in low and re.search(r"cutoff|deadline", low):
+            hit("skip", text, source)
+        if "pause" in low and re.search(r"week|month", low):
+            weeks = re.search(r"(\d+)\s+weeks?", text, re.I)
+            hit("pause", text, source, **({"pause_max_weeks": int(weeks.group(1))} if weeks else {}))
 
     return {"parameters": parameters, "sources": sources, "texts": texts}
+
+
+def _maybe_json(text: str) -> Any:
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "{[":
+        return None
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError:
+        return None
+
+
+def _absorb(obj: Any, parameters: dict[str, Any], depth: int = 0) -> None:
+    if depth > 4:
+        return
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key in KNOWN_PARAMS and value not in (None, ""):
+                parameters.setdefault(key, value)
+            else:
+                _absorb(value, parameters, depth + 1)
+    elif isinstance(obj, list):
+        for item in obj[:40]:
+            _absorb(item, parameters, depth + 1)
 
 
 def _month_day(month: str, day: str) -> str:

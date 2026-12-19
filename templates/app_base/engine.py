@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP
 
@@ -102,6 +103,24 @@ def decide(facts: dict, mold: dict) -> dict:
             facts=facts,
             needs_approval=False,
         )
+    operational = _operational_intent(facts, mold)
+    if operational:
+        amount = Decimal("0")
+        if operational == "packing":
+            amount = _dec((facts.get("line") or {}).get("price_paid") or "0")
+            fee = Decimal(str(params.get("label_fee") or "0"))
+            if amount > fee:
+                amount = amount - fee
+        return _plan(
+            status="handled",
+            ticket_status="solved",
+            action=operational,
+            amount=amount,
+            rule_ids=_ids(mold, [operational]),
+            params=params,
+            facts=facts,
+            needs_approval=False,
+        )
     missing = [key for key in ("full_refund_days", "approval_limit", "label_fee") if key not in params]
     if missing:
         return _plan(
@@ -114,7 +133,7 @@ def decide(facts: dict, mold: dict) -> dict:
             facts=facts,
             note="missing parameters: " + ",".join(missing),
         )
-    if params.get("identity_required", True) and not facts.get("order_id") and not facts.get("email_matches"):
+    if params.get("identity_required") and not facts.get("order_id") and not facts.get("email_matches") and not facts.get("subscription_id"):
         return _plan(
             status="handled",
             ticket_status="waiting_on_customer",
@@ -318,7 +337,19 @@ def _plan(
 ) -> dict:
     signoff = str(params.get("reply_signoff") or "").strip()
     clauses = ", ".join(rule_ids)
-    if action == "ask":
+    if action == "skip":
+        sentence = "This delivery will be skipped."
+    elif action == "pause":
+        sentence = "The subscription will be paused."
+    elif action == "cancel":
+        sentence = "The subscription will be cancelled."
+    elif action == "swap":
+        sentence = "The meal will be swapped."
+    elif action == "address":
+        sentence = "The delivery address will be updated."
+    elif action == "packing":
+        sentence = f"We will credit {amount} for the packing issue." if amount else "The kitchen has the packing report."
+    elif action == "ask":
         sentence = "Please send the order number or the email on the order. No other action was taken."
     elif action == "handoff":
         sentence = "This needs a person. No refund was decided."
@@ -351,10 +382,36 @@ def _plan(
         "channel": params.get("approval_channel") or "",
         "line_id": line.get("line_id"),
         "order_id": facts.get("order_id"),
+        "subscription_id": facts.get("subscription_id"),
+        "address": facts.get("address"),
         "free_label": action == "replacement",
         "approval_limit": str(params.get("approval_limit") or ""),
         "approval_op": str(params.get("approval_op") or "gt"),
     }
+
+
+def _operational_intent(facts: dict, mold: dict) -> str | None:
+    roles = {item.get("role") for item in (mold.get("tools") or []) if isinstance(item, dict)}
+    labels = set(facts.get("labels") or [])
+    text = str(facts.get("text") or "").lower()
+    checks = (
+        ("skip", "skip", (r"\bskip (this|my|next|the)\b", r"\bskip\b.{0,20}\b(box|delivery|week)\b")),
+        ("pause", "pause", (r"\bpause\b", r"\bhold my (subscription|plan|order)\b")),
+        ("cancel", "cancel", (r"\bcancel (my )?(subscription|plan|account)\b",)),
+        ("swap", "swap", (r"\bswap\b", r"\bchange meal\b", r"\bdifferent meal\b")),
+        ("address", "update_address", (r"\b(change|update|new) address\b", r"\bdelivery address\b")),
+        (
+            "packing",
+            "packing_report",
+            (r"\bspoiled\b", r"\brotten\b", r"\bmissing\b", r"\bnever arrived\b", r"\bempty box\b", r"didn't arrive"),
+        ),
+    )
+    for action, role, patterns in checks:
+        if role not in roles:
+            continue
+        if action in labels or any(re.search(pattern, text) for pattern in patterns):
+            return action
+    return None
 
 
 def _dec(value: object) -> Decimal:
