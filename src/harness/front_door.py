@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from fastapi import FastAPI, Request
@@ -311,6 +312,7 @@ class FrontDoor:
             "served_by_version": result.get("served_by_version"),
             "status": result.get("status"),
             "seconds": seconds,
+            "ts": datetime.now(timezone.utc).isoformat(),
         }
         self.ledger.append("deliveries", row)
         folder = self.settings.deliveries_dir

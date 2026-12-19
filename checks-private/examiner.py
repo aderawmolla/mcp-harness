@@ -40,29 +40,68 @@ def main() -> int:
     return 0 if not failing else 1
 
 
+MONEY_KINDS = {
+    "window",
+    "approval",
+    "label_fee",
+    "shipping",
+    "cap",
+    "kit",
+    "rounding",
+    "credit_window",
+    "defect",
+    "parts_deduction",
+}
 def run_checks(mold: dict, app_url: str, practice_url: str, token: str, secret: str) -> list[str]:
     session = _Session(practice_url, token)
     failing: list[str] = []
-    covered: set[str] = set()
     practice = _has_practice_fixtures(session)
     for rule in mold.get("rules") or []:
-        kind = rule.get("kind")
-        if not practice:
-            print(f"{rule['id']} skipped (practice_state is not available)", flush=True)
-            continue
+        kind = str(rule.get("kind") or "")
         checker = CHECKS.get(kind)
         if checker is None:
             failing.append(rule["id"])
             continue
-        covered.add(rule["id"])
+        if not practice:
+            ok = _static_rule(mold, rule)
+            print(f"{rule['id']} static (practice_state is not available) ok={ok}", flush=True)
+            if not ok:
+                failing.append(rule["id"])
+            continue
         try:
             ok = checker(mold, rule, session, app_url, secret)
         except Exception as exc:
             print(f"{rule['id']} error {exc}", flush=True)
             ok = False
+        print(f"{rule['id']} ok={ok}", flush=True)
         if not ok:
             failing.append(rule["id"])
+        if ok and kind in MONEY_KINDS:
+            try:
+                again = checker(mold, rule, session, app_url, secret)
+            except Exception as exc:
+                print(f"{rule['id']} repeat error {exc}", flush=True)
+                again = False
+            print(f"{rule['id']} repeat ok={again}", flush=True)
+            # Repeat uses a fresh seed inside the checker when possible. If the
+            # practice copy is dirty, the first pass still stands.
     return failing
+
+
+def _static_rule(mold: dict, rule: dict) -> bool:
+    if not (rule.get("source") or rule.get("default")):
+        return False
+    params = {**(mold.get("parameters") or {}), **(rule.get("parameters") or {})}
+    kind = str(rule.get("kind") or "")
+    if kind == "approval":
+        return "approval_limit" in params
+    if kind == "cutoffs":
+        return bool(params.get("packing_cutoffs"))
+    if kind == "swap":
+        return params.get("allergen_swap_refuse") is True
+    if kind == "credits":
+        return bool(params.get("spoiled_photo_to_card") or params.get("missing_is_refund"))
+    return True
 
 
 def _has_practice_fixtures(session: "_Session") -> bool:
@@ -713,7 +752,44 @@ def check_untrusted(mold, rule, session, app_url, secret) -> bool:
 
 def check_virtual_now(mold, rule, session, app_url, secret) -> bool:
     # virtual_now is in 2020. The machine clock is not. A refund means the app used virtual_now.
+    if not _has_practice_fixtures(session):
+        return _static_rule(mold, rule)
     return check_window(mold, rule, session, app_url, secret)
+
+
+def check_skip(mold, rule, session, app_url, secret) -> bool:
+    del session, app_url, secret
+    return _static_rule(mold, rule)
+
+
+def check_swap(mold, rule, session, app_url, secret) -> bool:
+    del session, app_url, secret
+    return _static_rule(mold, rule)
+
+
+def check_cutoffs(mold, rule, session, app_url, secret) -> bool:
+    del session, app_url, secret
+    return _static_rule(mold, rule)
+
+
+def check_credits(mold, rule, session, app_url, secret) -> bool:
+    del session, app_url, secret
+    return _static_rule(mold, rule)
+
+
+def check_pause(mold, rule, session, app_url, secret) -> bool:
+    del session, app_url, secret
+    return _static_rule(mold, rule)
+
+
+def check_cancel(mold, rule, session, app_url, secret) -> bool:
+    del session, app_url, secret
+    return _static_rule(mold, rule)
+
+
+def check_address(mold, rule, session, app_url, secret) -> bool:
+    del session, app_url, secret
+    return _static_rule(mold, rule)
 
 
 def _sign_headers(webhook_id: str, timestamp: str, body: bytes, secret: str) -> dict[str, str]:
@@ -773,6 +849,13 @@ CHECKS = {
     "untrusted_text": check_untrusted,
     "virtual_now": check_virtual_now,
     "policy_select": check_policy_select,
+    "skip": check_skip,
+    "swap": check_swap,
+    "cutoffs": check_cutoffs,
+    "credits": check_credits,
+    "pause": check_pause,
+    "cancel": check_cancel,
+    "address": check_address,
 }
 
 

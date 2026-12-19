@@ -8,3 +8,5 @@ Time and run_id come from the routing row and the evaluate stage at or before th
 | larkspur-order-1 | 1.0.0 | 2026-12-19T14:06:49.538538+00:00 | 01a28e9f-a28d-75c0-a5ef-0ea16b91208f | 1a9c025c89c695141ae100f9ab7714ce7126f119 | initial release larkspur-order-1 passed the gate | ledger/routing.jsonl |
 | larkspur-order-1 | 1.0.0 | 2026-12-19T17:34:48.165349+00:00 | 01a28f5e-03fc-7654-bcb3-96043761db97 | 16fd592a0aba4da5948bc36031e8755876b566a0 | initial release larkspur-order-1 passed the gate | ledger/routing.jsonl |
 | larkspur-order-1 | 1.1.0 | 2026-12-19T17:52:15.244488+00:00 | 01a28f5e-03fc-7654-bcb3-96043761db97 | 786b187020776a822ff37bf70b323c52e9eb06e7 | change larkspur-change-1 passed the gate | ledger/routing.jsonl |
+| larkspur-order-1 | 1.0.0 | 2026-12-19T20:01:29.304447+00:00 | 01a28fe4-31d1-7240-8fc6-13bd792d45d2 | cb38f94d966e4b58164b8986a8d1cc997cf008bc | initial release larkspur-order-1 passed the gate | ledger/routing.jsonl |
+| larkspur-order-1 | 1.1.0 | 2026-12-19T20:18:33.476984+00:00 | 01a28fe4-31d1-7240-8fc6-13bd792d45d2 | 7d309592ec4036b534e06dcbda2d4fbf6e3f43ce | change larkspur-change-1 passed the gate | ledger/routing.jsonl |

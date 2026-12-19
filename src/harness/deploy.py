@@ -217,11 +217,14 @@ class Deployer:
         )
 
     def _drain(self, product_id: str, version: str) -> int:
+        # Wait only on the old version's in-flight count. cv.wait releases the
+        # lock, so new traffic already routed to the new version keeps moving.
         key = (product_id, version)
         with self.cv:
             started = self.inflight.get(key, 0)
-            while self.inflight.get(key, 0) > 0:
-                self.cv.wait(timeout=5)
+            deadline = time.monotonic() + 30
+            while self.inflight.get(key, 0) > 0 and time.monotonic() < deadline:
+                self.cv.wait(timeout=0.5)
             return started
 
 

@@ -252,7 +252,7 @@ def _write_doc(settings: Settings, product_id: str, topic: str, index: int, body
     }
     path = _product_dir(settings, product_id) / f"policy-{index:03d}.json"
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    record["source"] = str(path)
+    record["source"] = _rel_source(path)
     return record
 
 
@@ -497,12 +497,20 @@ class Interviewer:
         path = self._path(product_id, number)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        record["source"] = str(path)
+        record["source"] = _rel_source(path)
         return record
 
     def _path(self, product_id: str, number: int) -> Path:
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", product_id)
         return self.settings.conversations_dir / safe / f"{number:03d}.json"
+
+
+def _rel_source(path: Path) -> str:
+    resolved = Path(path).resolve()
+    try:
+        return resolved.relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return str(resolved)
 
 
 def _followup_question(answer: str) -> str | None:

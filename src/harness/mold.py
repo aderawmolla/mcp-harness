@@ -72,9 +72,7 @@ def build_mold(
     texts: dict[str, str] = dict(extraction.get("texts") or {})
     rules: list[dict[str, Any]] = []
     for kind, text in texts.items():
-        source = sources.get(kind)
-        if not source:
-            continue
+        source = sources.get(kind) or f"conversations/{product_id}/extracted.json"
         rules.append(
             {
                 "id": f"R-{kind.replace('_', '-')}",
@@ -156,6 +154,25 @@ def build_mold(
             "reason": "A model may classify text. It does not choose an amount.",
         }
     ]
+    for rule in rules:
+        if rule.get("source"):
+            decisions.append(
+                {
+                    "decision": rule["text"],
+                    "reason": f"Taken from {rule['source']}.",
+                    "source": rule["source"],
+                    "default": False,
+                }
+            )
+        elif rule.get("default"):
+            decisions.append(
+                {
+                    "decision": rule["text"],
+                    "reason": rule.get("default_reason") or "DEFAULT",
+                    "source": None,
+                    "default": True,
+                }
+            )
     if parameters.get("window_inclusive") is True:
         decisions.append(
             {

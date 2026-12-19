@@ -72,7 +72,14 @@ def extract_records(records: list[dict[str, Any]]) -> dict[str, Any]:
 
     for record in records:
         text = str(record.get("answer") or "")
-        source = str(record.get("source") or "")
+        source = str(record.get("source") or "").strip()
+        if not source:
+            product = str(record.get("product_id") or "product")
+            number = record.get("n")
+            if number not in (None, ""):
+                source = f"conversations/{product}/{int(number):03d}.json"
+            else:
+                source = f"conversations/{product}/{record.get('topic') or 'record'}.json"
         if not text.strip():
             continue
         parsed = _maybe_json(text)

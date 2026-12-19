@@ -68,7 +68,7 @@ harness `template` and model `none`.
 - `templates/app_base` — the product runtime the builder is allowed to see
 - `checks-private` — examiner and mutation record. Not copied into a product repo
 - `tests/sim/world_server.py` — local world used when Sim Hours is unreachable
-- `ledger/` — every stage and routing flip (`stages.jsonl`, `routing.jsonl`, `deliveries.jsonl`)
+- `ledger/` — stages, routing, deliveries, product issues, and product commit SHAs
 - `conversations/` — `view`, `ask_person`, and policy reads that produced each mold
 - `molds/` — a copy of each product's `mold.json` (read with `conversations/`)
 - `deliveries/` — one jsonl file per Sim Hours `run_id` (`request_id`, version, status, duration)

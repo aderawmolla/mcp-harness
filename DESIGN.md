@@ -42,7 +42,10 @@ plan, implement, and evaluate. `router.py` records the harness, the model,
 and why. Implement runs in a scratch directory that receives
 `templates/app_base` and `mold.json` only. It refuses to continue if that
 directory contains `checks-private` or `examiner.py`. Commits include
-`issue: ISSUE-N` and `run: <run_id>`. Author dates are the machine clock.
+`issue: ISSUE-N` and `run: <run_id>`. Commits use the harness identity
+`verified-delivery-harness <harness@verified-delivery.local>` via
+`GIT_AUTHOR_*` environment variables. The process does not write git
+config. Author dates are the machine clock.
 A product under `SIMHOURS_WORKDIR` waits until the Friday instant instead
 of back-dating.
 

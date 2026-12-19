@@ -12,16 +12,25 @@ from harness.config import Settings
 from scripts.secret_scan import scan
 
 
+HARNESS_AUTHOR_NAME = "verified-delivery-harness"
+HARNESS_AUTHOR_EMAIL = "harness@verified-delivery.local"
+
+
 class GitHome:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.author_name = os.environ.get("HARNESS_GIT_AUTHOR_NAME") or HARNESS_AUTHOR_NAME
+        self.author_email = os.environ.get("HARNESS_GIT_AUTHOR_EMAIL") or HARNESS_AUTHOR_EMAIL
 
     def ensure_repo(self, product_id: str, root: Path | None = None) -> Path:
         base = Path(root) if root is not None else self.settings.workdir
         path = (base / "products" / _safe(product_id)).resolve()
         path.mkdir(parents=True, exist_ok=True)
         if not (path / ".git").exists():
-            self._git(path, ["init"])
+            try:
+                self._git(path, ["init", "-b", "main"])
+            except subprocess.CalledProcessError:
+                self._git(path, ["init"])
         (path / "issues").mkdir(exist_ok=True)
         return path
 
@@ -66,8 +75,12 @@ class GitHome:
             time.sleep((target - now).total_seconds())
 
     def _git(self, repo: Path, args: list[str]) -> str:
+        # Identity is process env only. Do not write git config.
         env = os.environ.copy()
-        # Do not change git config. Supply an identity only when the process has none.
+        env["GIT_AUTHOR_NAME"] = self.author_name
+        env["GIT_AUTHOR_EMAIL"] = self.author_email
+        env["GIT_COMMITTER_NAME"] = self.author_name
+        env["GIT_COMMITTER_EMAIL"] = self.author_email
         completed = subprocess.run(
             ["git", *args],
             cwd=repo,

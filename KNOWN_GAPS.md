@@ -60,10 +60,12 @@ DEFAULT safety rules and open questions for `full_refund_days`,
 Halden Trail exists as `tests/test_m11_rehearsal.py` only. There is no
 Halden mold or `conversations/` directory.
 
-## Product git identity is the host user
+## Older product commits used the host git user
 
-`src/harness/git_home.py` does not set a harness author. Commits use the
-machine git identity.
+`src/harness/git_home.py` now sets `GIT_AUTHOR_NAME` /
+`GIT_AUTHOR_EMAIL` to `verified-delivery-harness`. It does not write git
+config. Commits already in `ledger/product-commits.jsonl` from before
+that change still show the host user. Those SHAs were not rewritten.
 
 ## Policy operators are a finite set
 
