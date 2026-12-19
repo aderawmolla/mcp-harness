@@ -160,6 +160,58 @@ def test_relay_health_describe_returns_contract_fields(tmp_path: Path) -> None:
         server.shutdown()
 
 
+def test_order_status_does_not_wait_behind_cmd_session(tmp_path: Path) -> None:
+    """Factory Contract: order_status has a 5s deadline including retries.
+
+    A deliver reply held on the cmd session must not delay it.
+    """
+    server = _RelayServer()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/mcp"
+        worker, door = _worker(tmp_path, url)
+        door.store.insert_order(
+            {
+                "order_id": "check-order_id",
+                "run_id": "check-run_id",
+                "product_id": "check-order_id",
+                "kind": "new_product",
+                "world": {"mcp_url": "check-mcp_url", "factory_token": "t"},
+                "state": "live",
+                "release": "1.0.0",
+                "acceptance": {"accepted": True, "product_id": "check-order_id"},
+            }
+        )
+        worker.client.inbox_next(0)
+        held = threading.Event()
+
+        def hold_cmd() -> None:
+            with worker.client._cmd._lock:
+                held.set()
+                time.sleep(1.5)
+
+        blocker = threading.Thread(target=hold_cmd, daemon=True)
+        blocker.start()
+        assert held.wait(1)
+        server.item = {
+            "message_id": "status-1",
+            "kind": "call",
+            "tool": "order_status",
+            "args": {"order_id": "check-order_id"},
+        }
+        item = worker.client.inbox_next(0)
+        assert item is not None
+        started = time.monotonic()
+        reply = worker.handle(item, urgent=True)
+        assert time.monotonic() - started < 0.8
+        assert reply["output"]["state"] == "live"
+        assert "status-1" in server.acked
+        blocker.join(timeout=3)
+    finally:
+        server.shutdown()
+
+
 def test_ack_does_not_wait_behind_inbox_long_poll(tmp_path: Path) -> None:
     server = _RelayServer()
     server.inbox_delay = 1.2

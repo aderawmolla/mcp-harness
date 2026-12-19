@@ -30,6 +30,8 @@ FAST_TOOLS = {"describe", "order_status"}
 FAST_KINDS = {"health", "probe"}
 ACK_TIMEOUT = 20.0
 REPLY_TIMEOUT = 20.0
+# Factory Contract: describe and order_status must answer in 5s including retries.
+FAST_TIMEOUT = 3.0
 CMD_ATTEMPTS = 3
 
 
@@ -200,16 +202,29 @@ class RelayClient:
             return payload
         return None
 
-    def ack(self, message_id: str) -> None:
+    def ack(self, message_id: str, *, urgent: bool = False) -> None:
+        conn, timeout, attempts = self._lane(urgent, reply=False)
         try:
-            self._cmd.call_retry("endpoint_inbox_ack", {"message_id": message_id}, timeout=ACK_TIMEOUT)
+            conn.call_retry(
+                "endpoint_inbox_ack",
+                {"message_id": message_id},
+                timeout=timeout,
+                attempts=attempts,
+            )
         except RelayError as exc:
             text = str(exc)
             if "409" in text or "404" in text:
                 return
             raise
 
-    def reply(self, message_id: str, output: dict[str, Any] | None = None, error: dict[str, str] | None = None) -> None:
+    def reply(
+        self,
+        message_id: str,
+        output: dict[str, Any] | None = None,
+        error: dict[str, str] | None = None,
+        *,
+        urgent: bool = False,
+    ) -> None:
         arguments: dict[str, Any] = {"message_id": message_id}
         if output is not None:
             encoded = json.dumps(output)
@@ -220,7 +235,15 @@ class RelayClient:
             arguments["error"] = error
         else:
             raise RelayError("reply needs an output or an error")
-        self._cmd.call_retry("endpoint_reply", arguments, timeout=REPLY_TIMEOUT)
+        conn, timeout, attempts = self._lane(urgent, reply=True)
+        conn.call_retry("endpoint_reply", arguments, timeout=timeout, attempts=attempts)
+
+    def _lane(self, urgent: bool, *, reply: bool) -> tuple[_RelayConn, float, int]:
+        # Urgent = same session as inbox_next, after the poll has returned.
+        # Slow deliver replies stay on _cmd so they cannot eat the 5s budget.
+        if urgent:
+            return self._poll, FAST_TIMEOUT, 1
+        return self._cmd, REPLY_TIMEOUT if reply else ACK_TIMEOUT, CMD_ATTEMPTS
 
     def reset_poll(self) -> None:
         self._poll.reset()
@@ -275,17 +298,18 @@ class RelayWorker:
                 args.get("product_id") or item.get("product_id"),
                 message_id,
             )
-            # Ack on the command session before the next long-poll starts.
-            if message_id:
-                try:
-                    self.client.ack(message_id)
-                except Exception as exc:
-                    log.warning("relay ack failed message_id=%s: %s", message_id, exc)
             kind = str(item.get("kind") or "")
             tool = str(item.get("tool") or "")
             if kind in FAST_KINDS or tool in FAST_TOOLS:
-                self.handle(item, acked=True)
+                # Ack + reply on the poll session. The cmd session may be busy
+                # with a 20s deliver reply; that must not eat the 5s deadline.
+                self.handle(item, urgent=True)
             else:
+                if message_id:
+                    try:
+                        self.client.ack(message_id, urgent=True)
+                    except Exception as exc:
+                        log.warning("relay ack failed message_id=%s: %s", message_id, exc)
                 threading.Thread(
                     target=self.handle,
                     args=(item,),
@@ -294,20 +318,20 @@ class RelayWorker:
                     name="relay-slow",
                 ).start()
 
-    def handle(self, item: dict[str, Any], acked: bool = False) -> dict[str, Any]:
+    def handle(self, item: dict[str, Any], acked: bool = False, urgent: bool = False) -> dict[str, Any]:
         message_id = str(item.get("message_id") or "")
         if not message_id:
             log.warning("relay item missing message_id")
             return {}
         cached = self.store.relay_reply(message_id)
         if cached is not None:
-            self._reply_safely(message_id, cached)
+            self._reply_safely(message_id, cached, urgent=urgent)
             return cached
         self.store.save_relay_item(message_id, item)
         started = time.monotonic()
         if not acked:
             try:
-                self.client.ack(message_id)
+                self.client.ack(message_id, urgent=urgent)
             except Exception as exc:
                 log.warning("relay ack failed message_id=%s: %s", message_id, exc)
         try:
@@ -326,7 +350,7 @@ class RelayWorker:
             else:
                 reply = {"error": {"code": "internal", "message": str(exc)[:500]}}
         self.store.save_relay_reply(message_id, reply)
-        self._reply_safely(message_id, reply)
+        self._reply_safely(message_id, reply, urgent=urgent)
         log.info(
             "relay replied tool=%s kind=%s ms=%.0f message_id=%s",
             item.get("tool"),
@@ -420,12 +444,12 @@ class RelayWorker:
                 return
             self.handle(item)
 
-    def _reply_safely(self, message_id: str, reply: dict[str, Any]) -> None:
+    def _reply_safely(self, message_id: str, reply: dict[str, Any], urgent: bool = False) -> None:
         try:
             if "error" in reply:
-                self.client.reply(message_id, error=reply["error"])
+                self.client.reply(message_id, error=reply["error"], urgent=urgent)
             else:
-                self.client.reply(message_id, output=reply.get("output") or {})
+                self.client.reply(message_id, output=reply.get("output") or {}, urgent=urgent)
         except Exception as exc:
             log.warning("relay reply failed message_id=%s: %s", message_id, exc)
 
