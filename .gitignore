@@ -1,15 +1,16 @@
+# Secrets and local config. Never commit a filled .env.
 .env
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-*.egg-info/
-dist/
-build/
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa
+id_rsa.pub
+credentials.json
+secrets.json
+
+# Runtime state, tokens, product checkouts
 data/
-ledger/
-deliveries/
-conversations/
 products/
 scratch/
 *.db
@@ -18,6 +19,30 @@ scratch/
 *.db-shm
 guiderails/spend.json
 guiderails/KILL
+
+# Local Python / tooling
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
 *.log
+
+# Editor / OS
+.idea/
+.vscode/
+.cursor/
+*.swp
+*~
+.DS_Store
+
+# Assignment scratch. Not part of the harness submission.
+note.md
+prompt.txt
+fix.md

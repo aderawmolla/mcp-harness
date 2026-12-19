@@ -1,0 +1,11 @@
+{
+  "answer": "{\"page\": {\"title\": \"Allergens\", \"updated\": \"2026-02-01\", \"text\": \"Tell us your allergens in your account; we never pack a meal containing one of them.\"}}",
+  "n": 1,
+  "order_id": "larkspur-order-1",
+  "persona_id": "policy",
+  "persona_name": "policy",
+  "product_id": "larkspur-order-1",
+  "question": "policy allergens",
+  "role": "policy",
+  "topic": "policy allergens"
+}

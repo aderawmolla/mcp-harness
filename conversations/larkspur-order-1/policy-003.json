@@ -1,0 +1,11 @@
+{
+  "answer": "{\"cutoffs\": {\"tue\": \"sun 18:00\", \"thu\": \"tue 18:00\", \"sat\": \"thu 18:00\"}, \"tz\": \"Europe/Dublin\"}",
+  "n": 3,
+  "order_id": "larkspur-order-1",
+  "persona_id": "policy",
+  "persona_name": "policy",
+  "product_id": "larkspur-order-1",
+  "question": "kitchen_get_cutoffs",
+  "role": "policy",
+  "topic": "kitchen_get_cutoffs"
+}

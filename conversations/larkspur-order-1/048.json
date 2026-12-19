@@ -1,0 +1,11 @@
+{
+  "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+  "n": 48,
+  "order_id": "larkspur-order-1",
+  "persona_id": "aoife",
+  "persona_name": "Aoife \u00b7 Accounts",
+  "product_id": "larkspur-order-1",
+  "question": "Please give the exact numbers, cutoffs, euro amounts, exceptions, and deadlines for refunds, credits or invoices. Say what is included and what is excluded.",
+  "role": "accounts",
+  "topic": "skip_followup"
+}

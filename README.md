@@ -35,6 +35,8 @@ python scripts/generate_records.py
 python scripts/audit.py
 ```
 
+`python scripts/generate_records.py` rewrites `RELEASES.md` and `RESULTS.md` from `ledger/` and `deliveries/` only. It does not invent scores.
+
 The image serves the front door on `$PORT`:
 
 ```bash
@@ -66,7 +68,10 @@ harness `template` and model `none`.
 - `templates/app_base` — the product runtime the builder is allowed to see
 - `checks-private` — examiner and mutation record. Not copied into a product repo
 - `tests/sim/world_server.py` — local world used when Sim Hours is unreachable
-- `ledger/` and `deliveries/` — generated at runtime, gitignored
+- `ledger/` — every stage and routing flip (`stages.jsonl`, `routing.jsonl`, `deliveries.jsonl`)
+- `conversations/` — `view`, `ask_person`, and policy reads that produced each mold
+- `molds/` — a copy of each product's `mold.json` (read with `conversations/`)
+- `deliveries/` — one jsonl file per Sim Hours `run_id` (`request_id`, version, status, duration)
 
 ## Credits
 

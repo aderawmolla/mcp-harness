@@ -1,0 +1,11 @@
+{
+  "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+  "n": 52,
+  "order_id": "larkspur-change-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "This change order says: Two changes from now: refunds for missing items over \u20ac20 need Aoife's approval in #accounts (no approval was needed below \u20ac300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00. Give the new euro amounts, who approves, whether spoiled items with a photo are refunded to the card, and the new packing cutoff.",
+  "role": "kitchen-operations",
+  "topic": "change"
+}

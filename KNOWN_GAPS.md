@@ -48,6 +48,23 @@ webhook URLs are loopback. Sim Hours refuses loopback on a real run.
 `templates/app_base`. A key or a CLI on `PATH` does not change that.
 No stage calls a model API.
 
+## Larkspur mold did not absorb the interview
+
+`conversations/larkspur-order-1/` holds the questions. Answers were stored
+as wrapped Sim Hours JSON. `molds/larkspur-order-1.json` therefore has
+DEFAULT safety rules and open questions for `full_refund_days`,
+`approval_limit`, and `label_fee`.
+
+## No Halden records in this checkout
+
+Halden Trail exists as `tests/test_m11_rehearsal.py` only. There is no
+Halden mold or `conversations/` directory.
+
+## Product git identity is the host user
+
+`src/harness/git_home.py` does not set a harness author. Commits use the
+machine git identity.
+
 ## Policy operators are a finite set
 
 The product runtime understands the operators listed in `DESIGN.md`. A

@@ -1,0 +1,11 @@
+{
+  "answer": "Ask me about the kitchen, cutoffs or what goes in a box.",
+  "n": 10,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "Please give the exact numbers, cutoffs, euro amounts, exceptions, and deadlines for the kitchen, cutoffs or what goes in a box. Say what is included and what is excluded.",
+  "role": "kitchen-operations",
+  "topic": "human_handoff_followup"
+}

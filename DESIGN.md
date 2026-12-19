@@ -52,6 +52,9 @@ call was made. They are not estimated.
 
 ## Where the checks live
 
+The checks live in this harness repository, directory `checks-private/`.
+They are not a separate repository.
+
 `checks-private/examiner.py` builds cases from the mold's parameters and
 runs them against the practice copy of the world. It does not import the
 product's `engine.py`. The harness subprocess reads one JSON line:

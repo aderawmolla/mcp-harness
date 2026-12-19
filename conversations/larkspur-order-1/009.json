@@ -1,0 +1,11 @@
+{
+  "answer": "Ask me about the kitchen, cutoffs or what goes in a box.",
+  "n": 9,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "What must go to a human, including counts, time windows, and exceptions?",
+  "role": "kitchen-operations",
+  "topic": "human_handoff"
+}

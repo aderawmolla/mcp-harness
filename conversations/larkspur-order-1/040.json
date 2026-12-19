@@ -1,0 +1,11 @@
+{
+  "answer": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+  "n": 40,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "What are the meal swap rules, including cutoffs, limits, substitutions, and allergens?",
+  "role": "kitchen-operations",
+  "topic": "swap"
+}

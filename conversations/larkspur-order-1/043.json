@@ -1,0 +1,11 @@
+{
+  "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+  "n": 43,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "List every packing cutoff with weekday, clock time, and timezone.",
+  "role": "kitchen-operations",
+  "topic": "cutoffs"
+}

@@ -1,0 +1,11 @@
+{
+  "answer": "At 09:00: The packing list for Monday changed late twice this month.",
+  "n": 41,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "What are the address-change rules, including cutoffs and which deliveries they affect?",
+  "role": "kitchen-operations",
+  "topic": "address"
+}

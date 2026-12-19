@@ -1,0 +1,11 @@
+{
+  "answer": "At 09:00: The packing list for Monday changed late twice this month.",
+  "n": 45,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "When do we refund the card versus issue store credit for missing or spoiled items? Include euro amounts, photos, fees, and approval limits.",
+  "role": "kitchen-operations",
+  "topic": "credits"
+}

@@ -1,0 +1,11 @@
+{
+  "answer": "Ask me about the kitchen, cutoffs or what goes in a box.",
+  "n": 7,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "What is the success measure for this service, including any numbers or targets?",
+  "role": "kitchen-operations",
+  "topic": "success_measure"
+}

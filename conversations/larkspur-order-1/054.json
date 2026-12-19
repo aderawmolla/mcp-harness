@@ -1,0 +1,11 @@
+{
+  "answer": "Missing items are refunded to the card at the meal's price. Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+  "n": 54,
+  "order_id": "larkspur-change-1",
+  "persona_id": "aoife",
+  "persona_name": "Aoife \u00b7 Accounts",
+  "product_id": "larkspur-order-1",
+  "question": "This change order says: Two changes from now: refunds for missing items over \u20ac20 need Aoife's approval in #accounts (no approval was needed below \u20ac300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00. Give the new euro amounts, who approves, whether spoiled items with a photo are refunded to the card, and the new packing cutoff.",
+  "role": "accounts",
+  "topic": "change"
+}

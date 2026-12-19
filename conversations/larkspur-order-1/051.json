@@ -1,0 +1,11 @@
+{
+  "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+  "n": 51,
+  "order_id": "larkspur-change-1",
+  "persona_id": "roisin",
+  "persona_name": "R\u00f3is\u00edn \u00b7 Customer care lead",
+  "product_id": "larkspur-order-1",
+  "question": "This change order says: Two changes from now: refunds for missing items over \u20ac20 need Aoife's approval in #accounts (no approval was needed below \u20ac300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00. Give the new euro amounts, who approves, whether spoiled items with a photo are refunded to the card, and the new packing cutoff.",
+  "role": "customer-care-lead",
+  "topic": "change"
+}

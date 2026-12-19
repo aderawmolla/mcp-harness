@@ -1,0 +1,11 @@
+{
+  "answer": "Ask me about the kitchen, cutoffs or what goes in a box.",
+  "n": 36,
+  "order_id": "larkspur-order-1",
+  "persona_id": "declan",
+  "persona_name": "Declan \u00b7 Kitchen operations",
+  "product_id": "larkspur-order-1",
+  "question": "What are the pause rules, including how long, how often, and what happens to billing?",
+  "role": "kitchen-operations",
+  "topic": "pause"
+}

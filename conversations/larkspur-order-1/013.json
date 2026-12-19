@@ -1,0 +1,11 @@
+{
+  "answer": "Refunds of \u20ac300.00 or more need my approval in #accounts before money moves.",
+  "n": 13,
+  "order_id": "larkspur-order-1",
+  "persona_id": "aoife",
+  "persona_name": "Aoife \u00b7 Accounts",
+  "product_id": "larkspur-order-1",
+  "question": "What are the approval limits for money, what happens at the exact limit, and where do approvals go?",
+  "role": "accounts",
+  "topic": "money_approval"
+}

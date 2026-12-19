@@ -1,0 +1,11 @@
+{
+  "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+  "n": 15,
+  "order_id": "larkspur-order-1",
+  "persona_id": "aoife",
+  "persona_name": "Aoife \u00b7 Accounts",
+  "product_id": "larkspur-order-1",
+  "question": "What fees are deducted or refunded, and when are they waived? Include shipping.",
+  "role": "accounts",
+  "topic": "fees"
+}
